@@ -10,7 +10,7 @@ import { authService } from './auth'
 /* ---------------- Base Config ---------------- */
 
 const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8080/api/v1'
+  process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api/v1'
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
@@ -99,7 +99,7 @@ export interface Transaction {
   transaction_type: 'buy' | 'sell'
   shares: number
   price: number
-  date: string
+  transaction_date: string
 }
 
 /* ---------------- Auth API ---------------- */

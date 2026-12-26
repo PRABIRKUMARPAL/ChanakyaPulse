@@ -12,6 +12,7 @@ def upgrade() -> None:
         "portfolios",
         ["user_id", "symbol"],
         unique=True,
+        if_not_exists=True,
     )
 
     op.create_index(
@@ -19,6 +20,7 @@ def upgrade() -> None:
         "transactions",
         ["user_id", "transaction_date"],
         unique=False,
+        if_not_exists=True,
     )
 
 
