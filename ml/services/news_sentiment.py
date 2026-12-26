@@ -1,218 +1,104 @@
-
-from transformers import pipeline, AutoTokenizer
-import torch
-from typing import Dict, List, Any,Optional
 import asyncio
 import logging
+from typing import Any, Dict, List, Optional
+
+import torch
+from transformers import AutoTokenizer, Pipeline, pipeline
+
+from core.config import settings
 
 logger = logging.getLogger(__name__)
 
 
 class NewsSentimentAnalyzer:
+    """Lazy-loaded financial/news sentiment classifier."""
+
     def __init__(self, mlflow_client):
         self.mlflow_client = mlflow_client
-        self.classifier  : Optional[Pipeline]= None
+        self.classifier: Optional[Pipeline] = None
         self.tokenizer = None
         self.model_loaded = False
+        self._load_lock = asyncio.Lock()
 
     async def load_model(self):
-        """Load the sentiment analysis model asynchronously."""
-
         if self.model_loaded:
             return
-
-        try:
+        async with self._load_lock:
+            if self.model_loaded:
+                return
             loop = asyncio.get_running_loop()
 
-            def _load_model():
-                model_name = (
-                    "cardiffnlp/twitter-roberta-base-sentiment-latest"
-                )
-
-                self.tokenizer = AutoTokenizer.from_pretrained(
-                    model_name
-                )
-
-                self.classifier = pipeline(
+            def _load():
+                tokenizer = AutoTokenizer.from_pretrained(settings.SENTIMENT_MODEL)
+                classifier = pipeline(
                     "sentiment-analysis",
-                    model=model_name,
-                    tokenizer=self.tokenizer,
-                    torch_dtype=(
-                        torch.float16
-                        if torch.cuda.is_available()
-                        else torch.float32
-                    )
+                    model=settings.SENTIMENT_MODEL,
+                    tokenizer=tokenizer,
+                    device=0 if settings.ENABLE_GPU and torch.cuda.is_available() else -1,
                 )
+                return tokenizer, classifier
 
-            await loop.run_in_executor(None, _load_model)
-
+            self.tokenizer, self.classifier = await loop.run_in_executor(None, _load)
             self.model_loaded = True
-            logger.info(
-                "Sentiment analysis model loaded successfully"
-            )
+            logger.info("Sentiment model loaded: %s", settings.SENTIMENT_MODEL)
 
-        except Exception as e:
-            logger.error(f"Error loading sentiment model: {e}")
-            raise
+    @staticmethod
+    def _normalize_label(label: str) -> str:
+        value = label.strip().lower().replace(" ", "_")
+        mapping = {
+            "label_0": "negative", "negative": "negative",
+            "label_1": "neutral", "neutral": "neutral",
+            "label_2": "positive", "positive": "positive",
+        }
+        return mapping.get(value, "neutral")
 
-    async def analyze_sentiment(
-        self, news_text: str
-    ) -> Dict[str, Any]:
-        """Analyze sentiment of a single news item."""
+    async def analyze_sentiment(self, news_text: str) -> Dict[str, Any]:
+        text = news_text.strip()
+        if not text:
+            raise ValueError("news_text must not be empty")
+        await self.load_model()
+        loop = asyncio.get_running_loop()
 
-        try:
-            await self.load_model()
+        def _predict():
+            if self.classifier is None:
+                raise RuntimeError("Sentiment classifier is not initialized")
+            return self.classifier(text[:512], truncation=True)[0]
 
-            if len(news_text.strip()) < 10:
-                return {
+        analysis = await loop.run_in_executor(None, _predict)
+        raw_label = str(analysis.get("label", "neutral"))
+        sentiment = self._normalize_label(raw_label)
+        result = {
+            "sentiment": sentiment,
+            "confidence": float(analysis.get("score", 0.0)),
+            "label": raw_label,
+            "text_sample": text[:100] + ("..." if len(text) > 100 else ""),
+            "model": settings.SENTIMENT_MODEL,
+        }
+        self.mlflow_client.log_metric("sentiment_confidence", result["confidence"])
+        self.mlflow_client.log_param("sentiment_label", sentiment)
+        return result
+
+    async def analyze_batch_sentiment(self, news_items: List[str]) -> List[Dict[str, Any]]:
+        if not news_items:
+            raise ValueError("news_items must contain at least one item")
+        # Sequential inference avoids concurrent calls against one shared pipeline.
+        results = []
+        for item in news_items:
+            try:
+                results.append(await self.analyze_sentiment(item))
+            except Exception as exc:
+                results.append({
                     "sentiment": "neutral",
-                    "confidence": 0.5,
-                    "label": "neutral",
-                    "text_sample": news_text[:100]
-                }
-
-            loop = asyncio.get_running_loop()
-
-            def _analyze():
-                 if self.classifier is None:
-                      raise RuntimeError("Sentiment model is not loaded")
-
-                 result = self.classifier(
-                   news_text[:512]
-               )
-                return result[0]
-            analysis = await loop.run_in_executor(
-                None, _analyze
-            )
-
-            # Map model labels to application sentiment
-            sentiment_map = {
-                "label_0": "negative",
-                "label_1": "neutral",
-                "label_2": "positive",
-                "negative": "negative",
-                "neutral": "neutral",
-                "positive": "positive"
-            }
-
-            raw_label = str(
-                analysis["label"]
-            ).strip().lower()
-
-            sentiment = sentiment_map.get(
-                raw_label, "neutral"
-            )
-
-            result = {
-                "sentiment": sentiment,
-                "confidence": float(analysis["score"]),
-                "label": raw_label,
-                "text_sample": (
-                    news_text[:100] + "..."
-                    if len(news_text) > 100
-                    else news_text
-                )
-            }
-
-            # Log metrics
-            self.mlflow_client.log_metric(
-                "sentiment_confidence",
-                result["confidence"]
-            )
-
-            self.mlflow_client.log_param(
-                "sentiment_label",
-                result["sentiment"]
-            )
-
-            return result
-
-        except Exception as e:
-            logger.error(
-                f"Error analyzing sentiment: {e}"
-            )
-            raise
-
-    async def analyze_batch_sentiment(
-        self, news_items: List[str]
-    ) -> List[Dict[str, Any]]:
-        """Analyze sentiment for multiple news items."""
-
-        try:
-            await self.load_model()
-
-            tasks = [
-                self.analyze_sentiment(item)
-                for item in news_items
-            ]
-
-            results = await asyncio.gather(
-                *tasks,
-                return_exceptions=True
-            )
-
-            processed_results = []
-
-            for i, result in enumerate(results):
-
-                if isinstance(result, Exception):
-                    processed_results.append({
-                        "sentiment": "neutral",
-                        "confidence": 0.5,
-                        "label": "ERROR",
-                        "text_sample": (
-                            news_items[i][:100]
-                            if i < len(news_items)
-                            else ""
-                        ),
-                        "error": str(result)
-                    })
-
-                else:
-                    processed_results.append(result)
-
-            # Calculate batch statistics
-            sentiments = [
-                r["sentiment"]
-                for r in processed_results
-                if "error" not in r
-            ]
-
-            if sentiments:
-                sentiment_counts = {
-                    "positive": sentiments.count("positive"),
-                    "negative": sentiments.count("negative"),
-                    "neutral": sentiments.count("neutral")
-                }
-
-                total = len(sentiments)
-
-                sentiment_distribution = {
-                    sentiment: count / total
-                    for sentiment, count
-                    in sentiment_counts.items()
-                }
-
-                # Log batch metrics
+                    "confidence": 0.0,
+                    "label": "ERROR",
+                    "text_sample": item[:100],
+                    "error": str(exc),
+                })
+        valid = [item["sentiment"] for item in results if "error" not in item]
+        if valid:
+            total = len(valid)
+            for label in ("positive", "negative", "neutral"):
                 self.mlflow_client.log_metric(
-                    "batch_positive_rate",
-                    sentiment_distribution["positive"]
+                    f"batch_{label}_rate", valid.count(label) / total
                 )
-
-                self.mlflow_client.log_metric(
-                    "batch_negative_rate",
-                    sentiment_distribution["negative"]
-                )
-
-                self.mlflow_client.log_metric(
-                    "batch_neutral_rate",
-                    sentiment_distribution["neutral"]
-                )
-
-            return processed_results
-
-        except Exception as e:
-            logger.error(
-                f"Error in batch sentiment analysis: {e}"
-            )
-            raise
+        return results
