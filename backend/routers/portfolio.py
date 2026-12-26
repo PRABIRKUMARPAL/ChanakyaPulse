@@ -55,7 +55,7 @@ def get_portfolio_summary(
 
         try:
             stock_data = stock_data_by_symbol[symbol]
-            current_price = Decimal(str(stock_data["price"]))
+            current_price = Decimal(str(stock_data.get("current_price", stock_data.get("price"))))
 
             if not current_price.is_finite() or current_price <= 0:
                 raise ValueError("Invalid market price")
