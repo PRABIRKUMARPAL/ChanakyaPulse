@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { portfolioAPI, stockAPI } from '@/lib/api'
 
 interface TradeModalProps {
@@ -25,6 +25,7 @@ export default function TradeModal({
   const [quoteLoading, setQuoteLoading] = useState(false)
   const [error, setError] = useState('')
   const [stockName, setStockName] = useState('')
+  const quoteRequestId = useRef(0)
 
   useEffect(() => {
     if (!isOpen) return
@@ -37,6 +38,7 @@ export default function TradeModal({
 
   const handleSymbolChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const nextSymbol = event.target.value.toUpperCase().trim()
+    const requestId = ++quoteRequestId.current
     setTradeSymbol(nextSymbol)
     setStockName('')
     if (!nextSymbol) {
@@ -48,17 +50,19 @@ export default function TradeModal({
     setQuoteLoading(true)
     try {
       const quote = await stockAPI.getStock(nextSymbol)
-      if (nextSymbol === tradeSymbol || nextSymbol.length > 0) {
+      if (requestId === quoteRequestId.current) {
         setStockName(quote.name)
         setPrice(String(quote.price))
         setError('')
       }
     } catch {
-      setStockName('')
-      setPrice('')
-      setError('Could not retrieve a market quote for this symbol.')
+      if (requestId === quoteRequestId.current) {
+        setStockName('')
+        setPrice('')
+        setError('Could not retrieve a market quote for this symbol.')
+      }
     } finally {
-      setQuoteLoading(false)
+      if (requestId === quoteRequestId.current) setQuoteLoading(false)
     }
   }
 
@@ -89,6 +93,7 @@ export default function TradeModal({
         shares: quantity,
         price: executionPrice,
       })
+      window.dispatchEvent(new Event('chanakya:portfolio-updated'))
       onClose()
     } catch (err: unknown) {
       const message =
