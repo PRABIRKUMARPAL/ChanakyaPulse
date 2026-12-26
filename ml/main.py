@@ -1,160 +1,182 @@
-from fastapi import FastAPI, HTTPException, BackgroundTasks
-from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
-import uvicorn
+import logging
 import os
-from dotenv import load_dotenv
 
+import uvicorn
+from dotenv import load_dotenv
+from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+from core.config import settings
+from core.mlflow_client import MLflowClient
 from services.correlation_finder import CorrelationFinder
 from services.earnings_summarizer import EarningsSummarizer
 from services.news_sentiment import NewsSentimentAnalyzer
 from services.pro_predictor import StockPredictor
-from core.config import settings
-from core.mlflow_client import MLflowClient
-import logging
 
-# Configure logging
+load_dotenv()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-load_dotenv()
-
-# ML model instances (loaded at startup)
 correlation_finder = None
 earnings_summarizer = None
 sentiment_analyzer = None
 stock_predictor = None
 mlflow_client = None
 
+
+class CorrelationRequest(BaseModel):
+    symbols: list[str] = Field(min_length=2, max_length=50)
+    period: str = "1y"
+
+
+class EarningsRequest(BaseModel):
+    transcript_text: str = Field(min_length=1, max_length=100_000)
+
+
+class NewsRequest(BaseModel):
+    news_text: str = Field(min_length=1, max_length=20_000)
+
+
+class BatchNewsRequest(BaseModel):
+    news_items: list[str] = Field(min_length=1, max_length=100)
+
+
+class ForecastRequest(BaseModel):
+    symbol: str = Field(min_length=1, max_length=20)
+    days: int = Field(default=30, ge=1, le=365)
+
+
+class MonteCarloRequest(BaseModel):
+    symbol: str = Field(min_length=1, max_length=20)
+    simulations: int = Field(default=1000, ge=100, le=20_000)
+    days: int = Field(default=252, ge=1, le=1_000)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: Load ML models
     global correlation_finder, earnings_summarizer, sentiment_analyzer, stock_predictor, mlflow_client
-    
-    logger.info("Loading ML models...")
-    
-    try:
-        mlflow_client = MLflowClient()
-        
-        # Initialize models
-        correlation_finder = CorrelationFinder(mlflow_client)
-        earnings_summarizer = EarningsSummarizer(mlflow_client)
-        sentiment_analyzer = NewsSentimentAnalyzer(mlflow_client)
-        stock_predictor = StockPredictor(mlflow_client)
-        
-        logger.info("All ML models loaded successfully!")
-        
-    except Exception as e:
-        logger.error(f"Error loading ML models: {e}")
-        raise
-    
+    mlflow_client = MLflowClient()
+    correlation_finder = CorrelationFinder(mlflow_client)
+    earnings_summarizer = EarningsSummarizer(mlflow_client)
+    sentiment_analyzer = NewsSentimentAnalyzer(mlflow_client)
+    stock_predictor = StockPredictor(mlflow_client)
+    logger.info("ML service initialized; transformer weights load on first request.")
     yield
-    
-    # Shutdown: Cleanup resources
-    logger.info("Shutting down ML service...")
+    logger.info("ML service stopped.")
+
 
 app = FastAPI(
-    title="Stock Analyzer ML Service",
-    description="Machine Learning microservice for stock predictions and analysis",
-    version="1.0.0",
-    lifespan=lifespan
+    title="ChanakyaPulse ML Service",
+    description="Financial sentiment, earnings summarization, correlation and risk simulation.",
+    version="1.1.0",
+    lifespan=lifespan,
 )
 
-# CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://frontend:3000"],
+    allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:3000,http://frontend:3000").split(","),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
-# Health check endpoint
+
 @app.get("/health")
 async def health_check():
+    initialized = all(x is not None for x in (
+        correlation_finder, earnings_summarizer, sentiment_analyzer, stock_predictor
+    ))
     return {
-        "status": "healthy",
-        "models_loaded": all([
-            correlation_finder is not None,
-            earnings_summarizer is not None,
-            sentiment_analyzer is not None,
-            stock_predictor is not None
-        ])
+        "status": "healthy" if initialized else "starting",
+        "models_initialized": initialized,
+        "transformer_models_loaded": {
+            "sentiment": bool(sentiment_analyzer and sentiment_analyzer.model_loaded),
+            "earnings": bool(earnings_summarizer and earnings_summarizer.model_loaded),
+        },
     }
 
-# Correlation endpoints
+
 @app.post("/api/correlation/find")
-async def find_correlations(symbols: list[str], period: str = "1y"):
+async def find_correlations(request: CorrelationRequest):
     try:
-        result = await correlation_finder.find_related_stocks(symbols, period)
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        return await correlation_finder.find_related_stocks(request.symbols, request.period)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Correlation analysis failed")
+        raise HTTPException(status_code=502, detail="Market data or correlation analysis unavailable") from exc
+
 
 @app.get("/api/correlation/matrix")
 async def get_correlation_matrix(symbols: list[str], period: str = "1y"):
     try:
-        result = await correlation_finder.get_correlation_matrix(symbols, period)
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        return await correlation_finder.get_correlation_matrix(symbols, period)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Correlation matrix failed")
+        raise HTTPException(status_code=502, detail="Market data or correlation analysis unavailable") from exc
 
-# Earnings summarization endpoints
+
 @app.post("/api/earnings/summarize")
-async def summarize_earnings(transcript_text: str, background_tasks: BackgroundTasks):
+async def summarize_earnings(request: EarningsRequest, background_tasks: BackgroundTasks):
     try:
-        result = await earnings_summarizer.summarize_transcript(transcript_text)
-        
-        # Log the analysis in background
+        result = await earnings_summarizer.summarize_transcript(request.transcript_text)
         background_tasks.add_task(
             mlflow_client.log_prediction,
             "earnings_summarization",
-            {"text_length": len(transcript_text)},
-            {"summary_length": len(result.get('summary', ''))}
+            {"text_length": len(request.transcript_text)},
+            {"summary_length": len(result.get("summary", ""))},
         )
-        
         return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception as exc:
+        logger.exception("Earnings summarization failed")
+        raise HTTPException(status_code=502, detail="Earnings summarization unavailable") from exc
 
-# News sentiment endpoints
+
 @app.post("/api/sentiment/news")
-async def analyze_news_sentiment(news_text: str):
+async def analyze_news_sentiment(request: NewsRequest):
     try:
-        result = await sentiment_analyzer.analyze_sentiment(news_text)
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        return await sentiment_analyzer.analyze_sentiment(request.news_text)
+    except Exception as exc:
+        logger.exception("News sentiment analysis failed")
+        raise HTTPException(status_code=502, detail="Sentiment model unavailable") from exc
+
 
 @app.post("/api/sentiment/batch")
-async def analyze_batch_sentiment(news_items: list[str]):
+async def analyze_batch_sentiment(request: BatchNewsRequest):
     try:
-        results = await sentiment_analyzer.analyze_batch_sentiment(news_items)
-        return results
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        return await sentiment_analyzer.analyze_batch_sentiment(request.news_items)
+    except Exception as exc:
+        logger.exception("Batch sentiment analysis failed")
+        raise HTTPException(status_code=502, detail="Batch sentiment analysis unavailable") from exc
 
-# Stock prediction endpoints
+
 @app.post("/api/predict/forecast")
-async def forecast_stock(symbol: str, days: int = 30):
+async def forecast_stock(request: ForecastRequest):
     try:
-        result = await stock_predictor.forecast(symbol, days)
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        return await stock_predictor.forecast(request.symbol, request.days)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Stock forecast failed")
+        raise HTTPException(status_code=502, detail="Stock forecast unavailable") from exc
+
 
 @app.post("/api/predict/monte-carlo")
-async def monte_carlo_simulation(symbol: str, simulations: int = 1000, days: int = 252):
+async def monte_carlo_simulation(request: MonteCarloRequest):
     try:
-        result = await stock_predictor.monte_carlo_simulation(symbol, simulations, days)
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        return await stock_predictor.monte_carlo_simulation(
+            request.symbol, request.simulations, request.days
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Monte Carlo simulation failed")
+        raise HTTPException(status_code=502, detail="Monte Carlo simulation unavailable") from exc
+
 
 if __name__ == "__main__":
-    uvicorn.run(
-        "main:app",
-        host="0.0.0.0",
-        port=8001,
-        reload=settings.DEBUG
-    )
+    uvicorn.run("main:app", host="0.0.0.0", port=8001, reload=settings.DEBUG)
