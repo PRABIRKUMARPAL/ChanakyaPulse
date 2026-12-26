@@ -17,20 +17,20 @@ depends_on = None
 
 
 def upgrade() -> None:
-    # Keep these initial financial columns as FLOAT because the following
-    # migration (0a375698a00e) converts them to fixed-precision NUMERIC.
+    # The following revision converts financial FLOAT columns to NUMERIC.
     transaction_type = sa.Enum("buy", "sell", name="transactiontype")
 
     op.create_table(
         "users",
         sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column("email", sa.String(), nullable=False, unique=True),
+        sa.Column("email", sa.String(), nullable=False),
         sa.Column("hashed_password", sa.String(), nullable=False),
         sa.Column("full_name", sa.String(), nullable=True),
         sa.Column("is_active", sa.Boolean(), nullable=True, server_default=sa.true()),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
     )
-    op.create_index("ix_users_email", "users", ["email"], unique=False)
+    op.create_index("ix_users_id", "users", ["id"], unique=False)
+    op.create_index("ix_users_email", "users", ["email"], unique=True)
     op.create_index("ix_users_full_name", "users", ["full_name"], unique=False)
 
     op.create_table(
@@ -44,6 +44,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=True),
     )
+    op.create_index("ix_portfolios_id", "portfolios", ["id"], unique=False)
     op.create_index("ix_portfolios_symbol", "portfolios", ["symbol"], unique=False)
 
     op.create_table(
@@ -57,6 +58,7 @@ def upgrade() -> None:
         sa.Column("total_amount", sa.Float(), nullable=False),
         sa.Column("transaction_date", sa.DateTime(timezone=True), server_default=sa.func.now()),
     )
+    op.create_index("ix_transactions_id", "transactions", ["id"], unique=False)
     op.create_index("ix_transactions_symbol", "transactions", ["symbol"], unique=False)
 
     op.create_table(
@@ -67,14 +69,19 @@ def upgrade() -> None:
         sa.Column("alert_price", sa.Float(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
     )
+    op.create_index("ix_watchlists_id", "watchlists", ["id"], unique=False)
 
 
 def downgrade() -> None:
+    op.drop_index("ix_watchlists_id", table_name="watchlists")
     op.drop_table("watchlists")
     op.drop_index("ix_transactions_symbol", table_name="transactions")
+    op.drop_index("ix_transactions_id", table_name="transactions")
     op.drop_table("transactions")
     op.drop_index("ix_portfolios_symbol", table_name="portfolios")
+    op.drop_index("ix_portfolios_id", table_name="portfolios")
     op.drop_table("portfolios")
     op.drop_index("ix_users_full_name", table_name="users")
     op.drop_index("ix_users_email", table_name="users")
+    op.drop_index("ix_users_id", table_name="users")
     op.drop_table("users")
