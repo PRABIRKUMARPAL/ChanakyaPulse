@@ -85,11 +85,14 @@ export default function PortfolioSummary() {
 
     fetchPortfolio()
 
+    const onPortfolioUpdated = () => { void fetchPortfolio() }
+    window.addEventListener('chanakya:portfolio-updated', onPortfolioUpdated)
     const interval = setInterval(fetchPortfolio, 30000)
 
     return () => {
       active = false
       clearInterval(interval)
+      window.removeEventListener('chanakya:portfolio-updated', onPortfolioUpdated)
     }
   }, [])
 
