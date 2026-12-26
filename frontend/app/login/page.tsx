@@ -14,7 +14,7 @@ function LoginForm() {
   const { login } = useAuth()
   const router = useRouter()
   const searchParams = useSearchParams()
-  const from =  '/portfolio'
+  const from = searchParams.get('from') || '/dashboard'
 
   
 
@@ -26,7 +26,7 @@ function LoginForm() {
     try {
       // ✅ Production login
       await login({ email, password })
-      router.push(from)
+      router.push(from.startsWith('/') && !from.startsWith('//') ? from : '/dashboard')
     } catch (err: any) {
       setError(err.message || 'Login failed')
     } finally {

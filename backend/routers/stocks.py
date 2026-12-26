@@ -183,6 +183,24 @@ async def list_popular_stocks():
     }
 
 
+@router.get("/health")
+async def health_check():
+    return {
+        "status": "healthy",
+        "service": "stock-api",
+        "version": "2.0",
+        "timestamp": datetime.now().isoformat(),
+        "endpoints": [
+            "/stocks/",
+            "/stocks/search/{query}",
+            "/stocks/{symbol}",
+            "/stocks/{symbol}/history",
+            "/stocks/{symbol}/quote",
+            "/stocks/batch/{symbols}",
+            "/stocks/health",
+        ],
+    }
+
 @router.get("/search/{query}")
 async def search_stocks(query: str):
     if len(query) < 1:
@@ -300,20 +318,3 @@ async def get_stock_quote(symbol: str):
     }
 
 
-@router.get("/health")
-async def health_check():
-    return {
-        "status": "healthy",
-        "service": "stock-api",
-        "version": "2.0",
-        "timestamp": datetime.now().isoformat(),
-        "endpoints": [
-            "/stocks/",
-            "/stocks/search/{query}",
-            "/stocks/{symbol}",
-            "/stocks/{symbol}/history",
-            "/stocks/{symbol}/quote",
-            "/stocks/batch/{symbols}",
-            "/stocks/health",
-        ],
-    }

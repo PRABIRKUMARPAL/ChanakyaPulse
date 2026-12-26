@@ -1,188 +1,90 @@
-version: '3.8'
-
 services:
-  # Frontend - Next.js
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${DB_NAME:-chanakya_pulse}
+      POSTGRES_USER: ${DB_USER:?Set DB_USER in the deployment environment}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in the deployment environment}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME:-chanakya_pulse}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      ENVIRONMENT: production
+      SECRET_KEY: ${SECRET_KEY:?Set a strong SECRET_KEY}
+      DATABASE_URL: postgresql+psycopg2://${DB_USER}:${DB_PASSWORD}@postgres:5432/${DB_NAME:-chanakya_pulse}
+      CORS_ORIGINS: ${CORS_ORIGINS:?Set CORS_ORIGINS to the deployed frontend origin}
+      ML_SERVICE_URL: http://ml-service:8001
+    command: ["sh", "-c", "alembic upgrade head && uvicorn backend.main:app --host 0.0.0.0 --port 8000"]
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
   frontend:
     build:
       context: ./frontend
-      dockerfile: Dockerfile.prod
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Set NEXT_PUBLIC_API_URL to the public backend API URL including /api/v1}
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Set NEXT_PUBLIC_API_URL}
     ports:
       - "3000:3000"
-    environment:
-      - NODE_ENV=production
-      - NEXT_PUBLIC_API_URL=https://api.stockanalyzer.com
-      - NEXT_PUBLIC_WS_URL=wss://api.stockanalyzer.com
-    deploy:
-      replicas: 3
-      restart_policy:
-        condition: on-failure
-        delay: 5s
-        max_attempts: 3
-      resources:
-        limits:
-          memory: 512M
-          cpus: '0.5'
-        reservations:
-          memory: 256M
-          cpus: '0.25'
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
 
-  # Backend API
-  backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile.prod
-    environment:
-      - ENVIRONMENT=production
-      - DATABASE_URL=postgresql://user:pass@postgres:5432/stock_prod
-      - REDIS_URL=redis://redis:6379/0
-      - JWT_SECRET=${JWT_SECRET}
-      - CORS_ORIGINS=https://stockanalyzer.com,https://www.stockanalyzer.com
-    deploy:
-      replicas: 4
-      restart_policy:
-        condition: on-failure
-      resources:
-        limits:
-          memory: 1G
-          cpus: '1.0'
-        reservations:
-          memory: 512M
-          cpus: '0.5'
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  # ML Service
-  ml-service:
-    build:
-      context: ./ml
-      dockerfile: Dockerfile.prod
-    environment:
-      - MLFLOW_TRACKING_URI=http://mlflow:5000
-      - REDIS_URL=redis://redis:6379/1
-    deploy:
-      replicas: 2
-      restart_policy:
-        condition: on-failure
-      resources:
-        limits:
-          memory: 2G
-          cpus: '2.0'
-        reservations:
-          memory: 1G
-          cpus: '1.0'
-
-  # PostgreSQL with replication
-  postgres:
-    image: postgres:15-alpine
-    environment:
-      - POSTGRES_DB=stock_prod
-      - POSTGRES_USER=${DB_USER}
-      - POSTGRES_PASSWORD=${DB_PASSWORD}
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-      - ./database/init-postgres.sql:/docker-entrypoint-initdb.d/init.sql
-    deploy:
-      replicas: 1
-      restart_policy:
-        condition: on-failure
-      resources:
-        limits:
-          memory: 1G
-          cpus: '1.0'
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER}"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-
-  # Redis Cluster
   redis:
     image: redis:7-alpine
-    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}
+    command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis_data:/data
-    deploy:
-      replicas: 1
-      resources:
-        limits:
-          memory: 512M
-          cpus: '0.5'
+    restart: unless-stopped
 
-  # MLflow
   mlflow:
-    image: mlflow/mlflow:2.9.0
-    environment:
-      - MLFLOW_TRACKING_URI=postgresql://user:pass@postgres:5432/stock_prod
+    image: ghcr.io/mlflow/mlflow:2.9.2
     volumes:
-      - mlflow_data:/mlflow
-    deploy:
-      replicas: 1
+      - mlflow_data:/mlruns
+    command: >
+      mlflow server
+      --backend-store-uri sqlite:///mlruns.db
+      --default-artifact-root /mlruns
+      --host 0.0.0.0
+    restart: unless-stopped
 
-  # Nginx Load Balancer
-  nginx:
-    image: nginx:1.24-alpine
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf
-      - ./infra/nginx/ssl:/etc/nginx/ssl
+  ml-service:
+    build: ./ml
+    environment:
+      DEBUG: "false"
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      REDIS_URL: redis://redis:6379/0
     depends_on:
-      - frontend
-      - backend
-    deploy:
-      replicas: 1
-
-  # Monitoring Stack
-  prometheus:
-    image: prom/prometheus:latest
-    ports:
-      - "9090:9090"
+      - mlflow
+      - redis
     volumes:
-      - ./infra/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
-      - prometheus_data:/prometheus
-
-  grafana:
-    image: grafana/grafana:latest
-    ports:
-      - "3001:3000"
-    environment:
-      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD}
-    volumes:
-      - ./infra/monitoring/grafana/dashboards:/var/lib/grafana/dashboards
-      - grafana_data:/var/lib/grafana
-
-  # Log Management
-  loki:
-    image: grafana/loki:2.8.0
-    ports:
-      - "3100:3100"
-    volumes:
-      - ./infra/monitoring/loki-config.yaml:/etc/loki/local-config.yaml
-
-  promtail:
-    image: grafana/promtail:2.8.0
-    volumes:
-      - ./infra/monitoring/promtail-config.yaml:/etc/promtail/config.yml
-      - /var/log:/var/log:ro
+      - ./ml/models:/app/models
+    restart: unless-stopped
 
 volumes:
   postgres_data:
-    driver: local
   redis_data:
-    driver: local
   mlflow_data:
-    driver: local
-  prometheus_data:
-    driver: local
-  grafana_data:
-    driver: local

@@ -1,4 +1,3 @@
-/* lib/api.ts */
 import axios, {
   AxiosError,
   AxiosResponse,
@@ -7,32 +6,27 @@ import axios, {
 } from 'axios'
 import { authService } from './auth'
 
-/* ---------------- Base Config ---------------- */
-
+/**
+ * The FastAPI application listens on port 8000 and mounts its routes under
+ * /api/v1. Override this in deployment with NEXT_PUBLIC_API_URL.
+ */
 const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8080/api/v1'
+  process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api/v1'
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 10000,
- 
+  timeout: 15000,
 })
-
-/* ---------------- Custom Error Type ---------------- */
 
 export interface ApiError {
   status: number
   message: string
-  details?: any
+  details?: unknown
 }
 
-/* ---------------- Interceptors ---------------- */
-
-// Attach JWT token
 api.interceptors.request.use((config) => {
   const token = authService.getToken()
   if (token) {
-    // ✅ use AxiosHeaders to avoid TS2322 error
     const headers = new AxiosHeaders(config.headers as AxiosRequestHeaders)
     headers.set('Authorization', `Bearer ${token}`)
     config.headers = headers
@@ -40,29 +34,33 @@ api.interceptors.request.use((config) => {
   return config
 })
 
-// Handle errors globally
 api.interceptors.response.use(
   (response: AxiosResponse) => response,
   (error: AxiosError) => {
-    const status = error.response?.status || 500
+    const status = error.response?.status ?? 500
+    const responseData = error.response?.data as
+      | { detail?: string }
+      | undefined
     const message =
-      (error.response?.data as any)?.detail || error.message || 'Unknown error'
+      responseData?.detail || error.message || 'Unknown API error'
 
     if (status === 401) {
       authService.removeToken()
-      if (typeof window !== 'undefined') {
+      if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
         window.location.href = '/login'
       }
     } else {
       console.error('API Error:', message)
     }
 
-    const apiError: ApiError = { status, message, details: error.response?.data }
+    const apiError: ApiError = {
+      status,
+      message,
+      details: error.response?.data,
+    }
     return Promise.reject(apiError)
   }
 )
-
-/* ---------------- Interfaces ---------------- */
 
 export interface StockData {
   symbol: string
@@ -72,6 +70,7 @@ export interface StockData {
   change_percent: number
   volume?: number
   last_updated: string
+  currency?: string
 }
 
 export interface StockHistoryPoint {
@@ -102,108 +101,156 @@ export interface Transaction {
   date: string
 }
 
-/* ---------------- Auth API ---------------- */
+type BackendStock = {
+  symbol: string
+  name?: string
+  current_price?: number | null
+  price?: number | null
+  change?: number | null
+  change_percent?: number | null
+  volume?: number | null
+  timestamp?: string
+  last_updated?: string
+  currency?: string
+}
 
+function normalizeStock(stock: BackendStock): StockData {
+  return {
+    symbol: stock.symbol,
+    name: stock.name || stock.symbol,
+    price: Number(stock.current_price ?? stock.price ?? 0),
+    change: Number(stock.change ?? 0),
+    change_percent: Number(stock.change_percent ?? 0),
+    volume: stock.volume ?? undefined,
+    last_updated: stock.timestamp ?? stock.last_updated ?? new Date().toISOString(),
+    currency: stock.currency ?? 'USD',
+  }
+}
+
+type BackendTransaction = Omit<Transaction, 'date'> & {
+  date?: string
+  transaction_date?: string
+}
+
+function normalizeTransaction(transaction: BackendTransaction): Transaction {
+  return {
+    id: transaction.id,
+    symbol: transaction.symbol,
+    transaction_type: transaction.transaction_type,
+    shares: transaction.shares,
+    price: Number(transaction.price),
+    date: transaction.date ?? transaction.transaction_date ?? '',
+  }
+}
+
+/* Authentication API */
 export const authAPI = {
- login: async (email: string, password: string) => {
-  const formData = new URLSearchParams()
-  formData.append('username', email)
-  formData.append('password', password)
+  login: async (email: string, password: string) => {
+    const formData = new URLSearchParams()
+    formData.append('username', email)
+    formData.append('password', password)
 
-  const res = await api.post('/auth/login', formData, {
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-  })
+    const response = await api.post('/auth/login', formData, {
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    })
+    return response.data
+  },
 
-  return res.data
-},
   register: async (userData: {
     email: string
     password: string
     full_name?: string
   }) => {
-    const res = await api.post('/auth/register', userData)
-    return res.data
+    const response = await api.post('/auth/register', userData)
+    return response.data
   },
+
   getCurrentUser: async () => {
-    const res = await api.get('/auth/me')
-    return res.data
+    const response = await api.get('/auth/me')
+    return response.data
   },
 }
 
-/* ---------------- Stock API ---------------- */
-
+/* Stock API — normalize FastAPI response envelopes for frontend components. */
 export const stockAPI = {
   getStock: async (symbol: string): Promise<StockData> => {
-    const res = await api.get<StockData>(`/stocks/${symbol}`)
-    return res.data
+    const response = await api.get<BackendStock>(`/stocks/${encodeURIComponent(symbol)}`)
+    return normalizeStock(response.data)
   },
+
   getStockDetail: async (symbol: string): Promise<StockData> => {
-    const res = await api.get<StockData>(`/stocks/${symbol}`)
-    return res.data
+    return stockAPI.getStock(symbol)
   },
+
   getStockHistory: async (
     symbol: string,
     period = '1mo'
   ): Promise<StockHistoryPoint[]> => {
-    const res = await api.get<StockHistoryPoint[]>(
-      `/stocks/${symbol}/history?period=${period}`
+    const response = await api.get<{ data?: StockHistoryPoint[] }>(
+      `/stocks/${encodeURIComponent(symbol)}/history`,
+      { params: { period } }
     )
-    return res.data
+    return response.data.data ?? []
   },
+
   searchStocks: async (query: string): Promise<StockSearchResult[]> => {
-    const res = await api.get<StockSearchResult[]>(
-      `/stocks/search/${query}`
+    const response = await api.get<{ results?: StockSearchResult[] }>(
+      `/stocks/search/${encodeURIComponent(query)}`
     )
-    return res.data
+    return response.data.results ?? []
   },
-  getMultipleStocks: async (
-    symbols: string[]
-  ): Promise<BatchStockData> => {
-    const res = await api.get<BatchStockData>(
-      `/stocks/batch/${symbols.join(',')}`
+
+  getMultipleStocks: async (symbols: string[]): Promise<BatchStockData> => {
+    if (symbols.length === 0) return {}
+
+    const response = await api.get<{ stocks?: BackendStock[] }>(
+      `/stocks/batch/${symbols.map(encodeURIComponent).join(',')}`
     )
-    return res.data
+
+    return (response.data.stocks ?? []).reduce<BatchStockData>((result, stock) => {
+      result[stock.symbol] = normalizeStock(stock)
+      return result
+    }, {})
   },
 }
 
-/* ---------------- Portfolio API ---------------- */
-
+/* Portfolio API */
 export const portfolioAPI = {
   getPortfolio: async () => {
-    const res = await api.get('/portfolio/')
-    return res.data
+    const response = await api.get('/portfolio/')
+    return response.data
   },
+
   addTransaction: async (transactionData: {
     symbol: string
     transaction_type: 'buy' | 'sell'
     shares: number
     price: number
   }) => {
-    const res = await api.post('/portfolio/transactions', transactionData)
-    return res.data
+    const response = await api.post('/portfolio/transactions', transactionData)
+    return response.data
   },
+
   getTransactions: async (limit = 50): Promise<Transaction[]> => {
-    const res = await api.get<Transaction[]>(
-      `/portfolio/transactions?limit=${limit}`
+    const response = await api.get<BackendTransaction[]>(
+      '/portfolio/transactions',
+      { params: { limit } }
     )
-    return res.data
+    return response.data.map(normalizeTransaction)
   },
+
   removeHolding: async (symbol: string) => {
-    const res = await api.delete(`/portfolio/${symbol}`)
-    return res.data
+    const response = await api.delete(`/portfolio/${encodeURIComponent(symbol)}`)
+    return response.data
   },
 }
 
-/* ---------------- Health API ---------------- */
-
+/* Health API */
 export const healthAPI = {
   check: async (): Promise<{ status: string }> => {
-    const res = await api.get<{ status: string }>('/health')
-    return res.data
+    const response = await api.get<{ status: string }>('/health')
+    return response.data
   },
 }
 
-// ✅ Extra export to fix imports expecting `healthCheck`
 export const healthCheck = healthAPI.check

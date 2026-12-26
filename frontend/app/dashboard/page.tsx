@@ -7,21 +7,7 @@ import { useAuth } from '@/hooks/useAuth'
 import Link from 'next/link';
 
 import {
-  ResponsiveContainer,
-  AreaChart,
-  CartesianGrid,
-  XAxis,
-  YAxis,
-  Tooltip,
-  Legend,
-  Area,
 } from 'recharts'
-
-const chartData = [
-  { day: 'Mon', value: 10 },
-  { day: 'Tue', value: 20 },
-  { day: 'Wed', value: 30 },
-]
 
 export default function Dashboard() {
   const [backendStatus, setBackendStatus] = useState<'checking' | 'connected' | 'error'>('checking')
@@ -114,26 +100,16 @@ if (authLoading) {
         </div>
       </div>
 
-      {/* Chart Section */}
-      <div className="bg-white p-6 rounded-lg shadow mb-8">
-        <h3 className="text-lg font-semibold mb-4">📈 Portfolio Performance</h3>
-        <div className="w-full h-[300px]">
-          <ResponsiveContainer>
-            <AreaChart data={chartData}>
-              <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey="day" />
-              <YAxis />
-              <Tooltip />
-              <Legend />
-              <Area
-                type="monotone"
-                dataKey="value"
-                stroke="#8884d8"
-                fill="#8884d8"
-              />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
+      {/* Historical performance is not yet backed by a persisted time-series endpoint. */}
+      <div className="mb-8 rounded-lg border border-dashed border-gray-300 bg-white p-6">
+        <h3 className="text-lg font-semibold text-gray-900">Portfolio Performance</h3>
+        <p className="mt-2 text-sm text-gray-600">
+          Performance charts will appear here once historical portfolio valuations are available.
+          Current holdings and valuation are available in My Portfolio.
+        </p>
+        <Link href="/portfolio" className="mt-3 inline-block text-sm font-medium text-blue-600 hover:underline">
+          View portfolio
+        </Link>
       </div>
 
       {/* Watchlist */}
