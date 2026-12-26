@@ -1,60 +1,63 @@
+import os
+import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-import uvicorn
-
-# Prometheus Instrumentator
 from prometheus_fastapi_instrumentator import Instrumentator
 
-# Import routers - fix the import paths
-
-# --- Database init ---
-# Routers
-from backend.routers import stocks, auth, portfolio,ml
-
-# Database
-from backend.core.database import engine, Base
-
-# Import models so SQLAlchemy registers tables
-from backend.models import User, Portfolio, Transaction
-
-# Settings
+from backend.routers import auth, ml, portfolio, stocks
+from backend.core.database import Base, engine
+from backend.models import Portfolio, Transaction, User  # noqa: F401
 from backend.config.settings import settings
-# --- App setup ---
+
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
     description="Advanced Stock Analysis Platform",
-    docs_url="/docs",
-    redoc_url="/redoc"
+    docs_url="/docs" if settings.ENVIRONMENT.lower() != "production" else None,
+    redoc_url="/redoc" if settings.ENVIRONMENT.lower() != "production" else None,
 )
-# --- Database init ---
-Base.metadata.create_all(bind=engine)
-print("✅ Database tables created successfully")
 
-# --- CORS ---
+# Development convenience only. Production schema changes are applied with Alembic.
+if settings.ENVIRONMENT.lower() != "production":
+    Base.metadata.create_all(bind=engine)
+
+origins = [
+    origin.strip()
+    for origin in os.getenv(
+        "CORS_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001",
+    ).split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:3001",
-        "http://127.0.0.1:3001"
-    ],
+    allow_origins=origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept"],
 )
 
-# --- Prometheus metrics ---
-# Default is `/metrics`, but you can change to `/api/v1/metrics` to avoid conflicts
+@app.middleware("http")
+async def add_security_headers(request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    if settings.ENVIRONMENT.lower() == "production":
+        response.headers.setdefault(
+            "Strict-Transport-Security",
+            "max-age=31536000; includeSubDomains",
+        )
+    return response
+
 Instrumentator().instrument(app).expose(app, endpoint="/api/v1/metrics")
 
-# --- Routers ---
 app.include_router(auth.router, prefix="/api/v1", tags=["authentication"])
 app.include_router(stocks.router, prefix="/api/v1", tags=["stocks"])
 app.include_router(portfolio.router, prefix="/api/v1", tags=["portfolio"])
 app.include_router(ml.router, prefix="/api/v1")
-# --- Root and health checks ---
+
 @app.get("/")
 async def root():
     return {"message": "Chanakya Pulse API v2", "status": "active"}
@@ -63,19 +66,22 @@ async def root():
 async def health_check():
     return {
         "status": "healthy",
-        "version": "2.0.0",
-        "features": ["authentication", "stocks", "portfolio", "transactions"]
+        "version": settings.VERSION,
+        "features": ["authentication", "stocks", "portfolio", "transactions"],
     }
 
 @app.get("/api/v1/health")
 async def api_health_check():
-    """Specific endpoint for frontend health checks"""
     return {
         "status": "healthy",
         "service": "Chanakya Pulse Backend",
-        "version": "2.0.0"
+        "version": settings.VERSION,
     }
 
-# --- Run ---
 if __name__ == "__main__":
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run(
+        "backend.main:app",
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", "8000")),
+        reload=settings.ENVIRONMENT.lower() == "development",
+    )
