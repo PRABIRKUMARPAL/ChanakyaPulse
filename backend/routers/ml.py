@@ -2,13 +2,19 @@ from fastapi import APIRouter, Depends, HTTPException
 import httpx
 import logging
 import os
-from typing import List
-
-from backend.config.settings import settings
+from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/ml", tags=["machine-learning"])
 ML_SERVICE_URL = os.getenv("ML_SERVICE_URL", "http://127.0.0.1:8001")
+
+
+class EarningsRequest(BaseModel):
+    transcript_text: str = Field(min_length=1, max_length=100_000)
+
+
+class NewsRequest(BaseModel):
+    news_text: str = Field(min_length=1, max_length=20_000)
 
 
 async def get_ml_client():
@@ -16,10 +22,9 @@ async def get_ml_client():
         yield client
 
 
-@router.post("/correlation/find")
-async def find_correlations(symbols: List[str], period: str = "1y", client: httpx.AsyncClient = Depends(get_ml_client)):
+async def _forward(client: httpx.AsyncClient, method: str, path: str, **kwargs):
     try:
-        response = await client.post("/api/correlation/find", json={"symbols": symbols, "period": period})
+        response = await client.request(method, path, **kwargs)
         response.raise_for_status()
         return response.json()
     except httpx.HTTPStatusError as exc:
@@ -27,78 +32,38 @@ async def find_correlations(symbols: List[str], period: str = "1y", client: http
     except httpx.HTTPError as exc:
         logger.exception("ML service connection failed")
         raise HTTPException(status_code=502, detail="ML service unavailable") from exc
+
+
+@router.post("/correlation/find")
+async def find_correlations(symbols: list[str], period: str = "1y", client: httpx.AsyncClient = Depends(get_ml_client)):
+    return await _forward(client, "POST", "/api/correlation/find", json={"symbols": symbols, "period": period})
 
 
 @router.get("/correlation/matrix")
-async def get_correlation_matrix(symbols: List[str], period: str = "1y", client: httpx.AsyncClient = Depends(get_ml_client)):
-    try:
-        response = await client.get("/api/correlation/matrix", params={"symbols": symbols, "period": period})
-        response.raise_for_status()
-        return response.json()
-    except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=exc.response.status_code, detail=exc.response.text) from exc
-    except httpx.HTTPError as exc:
-        logger.exception("ML service connection failed")
-        raise HTTPException(status_code=502, detail="ML service unavailable") from exc
+async def get_correlation_matrix(symbols: list[str], period: str = "1y", client: httpx.AsyncClient = Depends(get_ml_client)):
+    return await _forward(client, "GET", "/api/correlation/matrix", params={"symbols": symbols, "period": period})
 
 
 @router.post("/earnings/summarize")
-async def summarize_earnings(transcript_text: str, client: httpx.AsyncClient = Depends(get_ml_client)):
-    try:
-        response = await client.post("/api/earnings/summarize", json={"transcript_text": transcript_text})
-        response.raise_for_status()
-        return response.json()
-    except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=exc.response.status_code, detail=exc.response.text) from exc
-    except httpx.HTTPError as exc:
-        logger.exception("ML service connection failed")
-        raise HTTPException(status_code=502, detail="ML service unavailable") from exc
+async def summarize_earnings(request: EarningsRequest, client: httpx.AsyncClient = Depends(get_ml_client)):
+    return await _forward(client, "POST", "/api/earnings/summarize", json=request.model_dump())
 
 
 @router.post("/sentiment/news")
-async def analyze_news_sentiment(news_text: str, client: httpx.AsyncClient = Depends(get_ml_client)):
-    try:
-        response = await client.post("/api/sentiment/news", json={"news_text": news_text})
-        response.raise_for_status()
-        return response.json()
-    except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=exc.response.status_code, detail=exc.response.text) from exc
-    except httpx.HTTPError as exc:
-        logger.exception("ML service connection failed")
-        raise HTTPException(status_code=502, detail="ML service unavailable") from exc
+async def analyze_news_sentiment(request: NewsRequest, client: httpx.AsyncClient = Depends(get_ml_client)):
+    return await _forward(client, "POST", "/api/sentiment/news", json=request.model_dump())
 
 
 @router.post("/predict/forecast")
 async def forecast_stock(symbol: str, days: int = 30, client: httpx.AsyncClient = Depends(get_ml_client)):
-    try:
-        response = await client.post("/api/predict/forecast", json={"symbol": symbol, "days": days})
-        response.raise_for_status()
-        return response.json()
-    except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=exc.response.status_code, detail=exc.response.text) from exc
-    except httpx.HTTPError as exc:
-        logger.exception("ML service connection failed")
-        raise HTTPException(status_code=502, detail="ML service unavailable") from exc
+    return await _forward(client, "POST", "/api/predict/forecast", json={"symbol": symbol, "days": days})
 
 
 @router.post("/predict/monte-carlo")
 async def monte_carlo_simulation(symbol: str, simulations: int = 1000, days: int = 252, client: httpx.AsyncClient = Depends(get_ml_client)):
-    try:
-        response = await client.post("/api/predict/monte-carlo", json={"symbol": symbol, "simulations": simulations, "days": days})
-        response.raise_for_status()
-        return response.json()
-    except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=exc.response.status_code, detail=exc.response.text) from exc
-    except httpx.HTTPError as exc:
-        logger.exception("ML service connection failed")
-        raise HTTPException(status_code=502, detail="ML service unavailable") from exc
+    return await _forward(client, "POST", "/api/predict/monte-carlo", json={"symbol": symbol, "simulations": simulations, "days": days})
 
 
 @router.get("/health")
 async def ml_health_check(client: httpx.AsyncClient = Depends(get_ml_client)):
-    try:
-        response = await client.get("/health")
-        response.raise_for_status()
-        return response.json()
-    except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail="ML service unavailable") from exc
+    return await _forward(client, "GET", "/health")
