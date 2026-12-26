@@ -85,7 +85,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })
       
     } catch (err: unknown) {
-      handleAxiosError(err, 'Registration failed', true)
+      const detail = (err as { details?: { detail?: unknown } })?.details?.detail
+    if (Array.isArray(detail)) throw new Error(detail.map((d) => d.msg).join('. '))
+    if (typeof detail === 'string') throw new Error(detail)
+    handleAxiosError(err, 'Registration failed', true)
     }
   }
 

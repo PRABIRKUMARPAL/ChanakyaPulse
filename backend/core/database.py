@@ -24,7 +24,7 @@ else:
     engine_args.update({
         "pool_pre_ping": True,
         "pool_recycle": 300,
-        "echo": not is_production
+        "echo": False
     })
 
 
