@@ -70,6 +70,7 @@ export interface StockData {
   change_percent: number
   volume?: number
   last_updated: string
+  currency?: string
 }
 
 export interface StockHistoryPoint {
@@ -110,6 +111,7 @@ type BackendStock = {
   volume?: number | null
   timestamp?: string
   last_updated?: string
+  currency?: string
 }
 
 function normalizeStock(stock: BackendStock): StockData {
@@ -121,6 +123,7 @@ function normalizeStock(stock: BackendStock): StockData {
     change_percent: Number(stock.change_percent ?? 0),
     volume: stock.volume ?? undefined,
     last_updated: stock.timestamp ?? stock.last_updated ?? new Date().toISOString(),
+    currency: stock.currency ?? 'USD',
   }
 }
 
