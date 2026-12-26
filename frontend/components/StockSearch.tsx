@@ -25,13 +25,7 @@ export default function StockSearch({ onStockSelect }: { onStockSelect: (symbol:
       try {
         const data = await stockAPI.searchStocks(query)
         
-        // Validate the API response using the type guard
-        if (isValidStockSearchResponse(data)) {
-          setResults(data.results || [])
-        } else {
-          console.error('Invalid search response format:', data)
-          setResults([])
-        }
+        setResults(data)
       } catch (error) {
         console.error('Search error:', error)
         setResults([])
