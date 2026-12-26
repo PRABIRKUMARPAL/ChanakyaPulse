@@ -29,11 +29,35 @@ export default function TradeModal({
 
   useEffect(() => {
     if (!isOpen) return
-    setTradeSymbol(symbol || '')
+    const requestId = ++quoteRequestId.current
+    const initialSymbol = (symbol || '').trim().toUpperCase()
+    setTradeSymbol(initialSymbol)
     setShares('')
     setPrice(currentPrice?.toString() || '')
     setError('')
     setStockName('')
+
+    if (initialSymbol && !currentPrice) {
+      setQuoteLoading(true)
+      stockAPI.getStock(initialSymbol)
+        .then((quote) => {
+          if (requestId !== quoteRequestId.current) return
+          setStockName(quote.name)
+          setPrice(String(quote.price))
+        })
+        .catch(() => {
+          if (requestId === quoteRequestId.current) {
+            setError('Could not retrieve a market quote for this symbol.')
+          }
+        })
+        .finally(() => {
+          if (requestId === quoteRequestId.current) setQuoteLoading(false)
+        })
+    }
+
+    return () => {
+      quoteRequestId.current += 1
+    }
   }, [isOpen, symbol, currentPrice])
 
   const handleSymbolChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
