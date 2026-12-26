@@ -56,7 +56,9 @@ public class StockController {
     return Arrays.stream(symbols.split(","))
         .map(String::trim)
         .filter(symbol -> !symbol.isBlank())
-        .collect(Collectors.toMap(String::toUpperCase, this::stockPayload));
+        .collect(Collectors.toMap(
+            symbol -> symbol.toUpperCase(),
+            symbol -> stockPayload(symbol)));
   }
 
   private Map<String, Object> stockPayload(String symbol) {
