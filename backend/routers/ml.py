@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks
+from fastapi import APIRouter, HTTPException, Depends, BackgroundTasks, Query
 from fastapi.responses import JSONResponse
 import httpx
 import logging
@@ -25,8 +25,7 @@ async def find_correlations(
 ):
     """Find correlated stocks"""
     try:
-        response = await client.post("/api/correlation/find", json={
-            "symbols": symbols,
+        response = await client.post("/api/correlation/find", json=symbols, params={
             "period": period
         })
         response.raise_for_status()
@@ -40,7 +39,7 @@ async def find_correlations(
 
 @router.get("/correlation/matrix")
 async def get_correlation_matrix(
-    symbols: List[str],
+    symbols: List[str] = Query(...),
     period: str = "1y",
     client: httpx.AsyncClient = Depends(get_ml_client)
 ):
@@ -67,7 +66,7 @@ async def summarize_earnings(
 ):
     """Summarize earnings call transcript"""
     try:
-        response = await client.post("/api/earnings/summarize", json={
+        response = await client.post("/api/earnings/summarize", params={
             "transcript_text": transcript_text
         })
         response.raise_for_status()
@@ -86,7 +85,7 @@ async def analyze_news_sentiment(
 ):
     """Analyze news sentiment"""
     try:
-        response = await client.post("/api/sentiment/news", json={
+        response = await client.post("/api/sentiment/news", params={
             "news_text": news_text
         })
         response.raise_for_status()
@@ -106,7 +105,7 @@ async def forecast_stock(
 ):
     """Forecast stock price"""
     try:
-        response = await client.post("/api/predict/forecast", json={
+        response = await client.post("/api/predict/forecast", params={
             "symbol": symbol,
             "days": days
         })
@@ -128,7 +127,7 @@ async def monte_carlo_simulation(
 ):
     """Run Monte Carlo simulation"""
     try:
-        response = await client.post("/api/predict/monte-carlo", json={
+        response = await client.post("/api/predict/monte-carlo", params={
             "symbol": symbol,
             "simulations": simulations,
             "days": days

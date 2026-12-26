@@ -258,7 +258,7 @@ export const WasmChart: React.FC<WasmChartProps> = ({
 
                   <Tooltip
                     labelFormatter={(value) =>
-                      new Date(value).toLocaleDateString()
+                      new Date(String(value)).toLocaleDateString()
                     }
                   />
 

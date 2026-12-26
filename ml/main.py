@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, BackgroundTasks
+from fastapi import FastAPI, HTTPException, BackgroundTasks, Query
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 import uvicorn
@@ -92,7 +92,7 @@ async def find_correlations(symbols: list[str], period: str = "1y"):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/correlation/matrix")
-async def get_correlation_matrix(symbols: list[str], period: str = "1y"):
+async def get_correlation_matrix(symbols: list[str] = Query(...), period: str = "1y"):
     try:
         result = await correlation_finder.get_correlation_matrix(symbols, period)
         return result

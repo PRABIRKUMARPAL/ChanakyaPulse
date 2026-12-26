@@ -74,13 +74,12 @@ class NewsSentimentAnalyzer:
             loop = asyncio.get_running_loop()
 
             def _analyze():
-                 if self.classifier is None:
-                      raise RuntimeError("Sentiment model is not loaded")
+                if self.classifier is None:
+                    raise RuntimeError("Sentiment model is not loaded")
 
-                 result = self.classifier(
-                   news_text[:512]
-               )
+                result = self.classifier(news_text[:512])
                 return result[0]
+
             analysis = await loop.run_in_executor(
                 None, _analyze
             )

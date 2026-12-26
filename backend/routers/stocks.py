@@ -49,6 +49,8 @@ class StockService:
                 "symbol": symbol.upper(),
                 "name": info.get("longName", "N/A"),
                 "current_price": current_price,
+                "price": current_price,
+                "last_updated": datetime.now().isoformat(),
                 "previous_close": float(previous_close) if previous_close else None,
                 "change": float(change) if change else 0,
                 "change_percent": float(change_percent) if change_percent else 0,
@@ -199,6 +201,25 @@ async def search_stocks(query: str):
     }
 
 
+@router.get("/health")
+async def health_check():
+    return {
+        "status": "healthy",
+        "service": "stock-api",
+        "version": "2.0",
+        "timestamp": datetime.now().isoformat(),
+        "endpoints": [
+            "/stocks/",
+            "/stocks/search/{query}",
+            "/stocks/{symbol}",
+            "/stocks/{symbol}/history",
+            "/stocks/{symbol}/quote",
+            "/stocks/batch/{symbols}",
+            "/stocks/health",
+        ],
+    }
+
+
 @router.get("/{symbol}")
 async def get_stock(symbol: str):
     if not symbol or len(symbol) > 20:
@@ -297,23 +318,4 @@ async def get_stock_quote(symbol: str):
         "change_percent": full_data.get("change_percent"),
         "volume": full_data.get("volume"),
         "timestamp": full_data.get("timestamp"),
-    }
-
-
-@router.get("/health")
-async def health_check():
-    return {
-        "status": "healthy",
-        "service": "stock-api",
-        "version": "2.0",
-        "timestamp": datetime.now().isoformat(),
-        "endpoints": [
-            "/stocks/",
-            "/stocks/search/{query}",
-            "/stocks/{symbol}",
-            "/stocks/{symbol}/history",
-            "/stocks/{symbol}/quote",
-            "/stocks/batch/{symbols}",
-            "/stocks/health",
-        ],
     }

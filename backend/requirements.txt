@@ -39,6 +39,7 @@ websockets==15.0.1
 yfinance==0.2.66
 pydantic-settings
 prometheus-fastapi-instrumentator==7.1.0
+httpx
 email-validator
 python-jose[cryptography]
 passlib[bcrypt]

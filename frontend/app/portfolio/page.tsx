@@ -177,7 +177,7 @@ export default function PortfolioPage() {
                       </td>
 
                       <td className="px-6 py-4 whitespace-nowrap text-gray-500 text-sm">
-                        {new Date(transaction.date).toLocaleString('en-IN')}
+                        {new Date(transaction.transaction_date).toLocaleString('en-IN')}
                       </td>
                     </tr>
                   ))}
