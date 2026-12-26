@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/ml", tags=["machine-learning"])
 
 # ML service base URL
-ML_SERVICE_URL = "http://127.0.0.1:8001"
+ML_SERVICE_URL = settings.ML_SERVICE_URL
 
 async def get_ml_client():
     """Dependency for ML service HTTP client"""

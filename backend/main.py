@@ -28,18 +28,14 @@ app = FastAPI(
     redoc_url="/redoc"
 )
 # --- Database init ---
-Base.metadata.create_all(bind=engine)
-print("✅ Database tables created successfully")
+# In production the schema comes only from Alembic migrations.
+if settings.ENVIRONMENT.lower() != "production":
+    Base.metadata.create_all(bind=engine)
 
 # --- CORS ---
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:3001",
-        "http://127.0.0.1:3001"
-    ],
+    allow_origins=settings.cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

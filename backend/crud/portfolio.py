@@ -9,6 +9,7 @@ from backend.models.sql.portfolio import (
     Transaction,
     TransactionType,
 )
+from backend.models.sql.user import User
 from backend.schemas.portfolio import TransactionCreate
 
 
@@ -17,6 +18,10 @@ class PortfolioCRUD:
     @staticmethod
     def _decimal(value: Any) -> Decimal:
         return Decimal(str(value))
+
+    @staticmethod
+    def _lock_user(db: Session, user_id: int) -> None:
+        db.query(User.id).filter(User.id == user_id).with_for_update().one()
 
     def get_user_portfolio(
         self,
@@ -55,6 +60,8 @@ class PortfolioCRUD:
             # Acquire SQLite write lock before reading portfolio state.
             if db.get_bind().dialect.name == "sqlite":
                 db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            else:
+                self._lock_user(db, user_id)
 
             symbol = transaction_in.symbol.strip().upper()
             shares = transaction_in.shares
@@ -193,6 +200,8 @@ class PortfolioCRUD:
             # Serialize SQLite writes before reading the holding.
             if db.get_bind().dialect.name == "sqlite":
                 db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            else:
+                self._lock_user(db, user_id)
 
             holding = self.get_user_holdings(
                 db,

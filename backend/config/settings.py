@@ -1,5 +1,5 @@
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEVELOPMENT_SECRET = "development-only-change-this-secret"
@@ -15,6 +15,25 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
 
     DATABASE_URL: str = "sqlite:///./chanakya_pulse.db"
+
+    # Comma-separated list of web origins allowed to call the API.
+    CORS_ORIGINS: str = (
+        "http://localhost:3000,http://127.0.0.1:3000,"
+        "http://localhost:3001,http://127.0.0.1:3001"
+    )
+    ML_SERVICE_URL: str = "http://127.0.0.1:8001"
+
+    @field_validator("DATABASE_URL")
+    @classmethod
+    def normalise_database_url(cls, value: str) -> str:
+        # Some hosts hand out postgres:// URLs, which SQLAlchemy rejects.
+        if value.startswith("postgres://"):
+            return "postgresql://" + value[len("postgres://"):]
+        return value
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [o.strip().rstrip("/") for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
     model_config = SettingsConfigDict(
         env_file=".env",

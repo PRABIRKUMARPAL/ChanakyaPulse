@@ -3,25 +3,9 @@
 import { useEffect, useState } from 'react'
 import { healthCheck } from '@/lib/api'
 import Watchlist from '@/components/Watchlist'
+import PortfolioSummary from '@/components/PortfolioSummary'
 import { useAuth } from '@/hooks/useAuth'
 import Link from 'next/link';
-
-import {
-  ResponsiveContainer,
-  AreaChart,
-  CartesianGrid,
-  XAxis,
-  YAxis,
-  Tooltip,
-  Legend,
-  Area,
-} from 'recharts'
-
-const chartData = [
-  { day: 'Mon', value: 10 },
-  { day: 'Tue', value: 20 },
-  { day: 'Wed', value: 30 },
-]
 
 export default function Dashboard() {
   const [backendStatus, setBackendStatus] = useState<'checking' | 'connected' | 'error'>('checking')
@@ -114,26 +98,9 @@ if (authLoading) {
         </div>
       </div>
 
-      {/* Chart Section */}
-      <div className="bg-white p-6 rounded-lg shadow mb-8">
-        <h3 className="text-lg font-semibold mb-4">📈 Portfolio Performance</h3>
-        <div className="w-full h-[300px]">
-          <ResponsiveContainer>
-            <AreaChart data={chartData}>
-              <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey="day" />
-              <YAxis />
-              <Tooltip />
-              <Legend />
-              <Area
-                type="monotone"
-                dataKey="value"
-                stroke="#8884d8"
-                fill="#8884d8"
-              />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
+      {/* Portfolio */}
+      <div className="mb-8">
+        <PortfolioSummary />
       </div>
 
       {/* Watchlist */}
