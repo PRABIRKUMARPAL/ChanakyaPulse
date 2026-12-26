@@ -14,6 +14,7 @@ interface StockData {
   change_percent: number
   volume?: number
   last_updated: string
+  currency?: string
 }
 
 // Type guard to validate the API response
@@ -126,7 +127,7 @@ export default function StockCard({ symbol, onRemove }: StockCardProps) {
       </div>
       
       <div className="flex justify-between items-center">
-        <span className="text-2xl font-bold">${stockData.price.toFixed(2)}</span>
+        <span className="text-2xl font-bold">{new Intl.NumberFormat('en-IN', { style: 'currency', currency: stockData.currency || 'USD', maximumFractionDigits: 2 }).format(stockData.price)}</span>
         <span className={`text-sm font-medium ${isPositive ? 'text-green-600' : 'text-red-600'}`}>
           {isPositive ? '+' : ''}{stockData.change.toFixed(2)}
         </span>
