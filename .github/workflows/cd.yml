@@ -144,6 +144,10 @@ jobs:
           curl --fail --silent --show-error --retry 6 --retry-delay 10 --retry-all-errors \
             https://chanakya-pulse-aokpf0tsj-prabirkumarpals-projects.vercel.app/ -o /dev/null
           echo "Vercel frontend responded successfully."
+          echo "Checking required frontend routes..."
+          curl --fail --silent --show-error --retry 3 --retry-delay 5 https://chanakya-pulse-aokpf0tsj-prabirkumarpals-projects.vercel.app/market-overview -o /dev/null
+          curl --fail --silent --show-error --retry 3 --retry-delay 5 https://chanakya-pulse-aokpf0tsj-prabirkumarpals-projects.vercel.app/price-alerts -o /dev/null
+          echo "Required frontend routes responded successfully."
 
       - name: Verify Render backend health
         run: |
@@ -156,7 +160,7 @@ jobs:
       - name: Verify production ML service connection
         run: |
           echo "Checking the backend-to-ML-service connection..."
-          curl --fail --silent --show-error --retry 3 --retry-delay 10 \
+          curl --fail --silent --show-error --retry 18 --retry-delay 10 --retry-all-errors \
             https://chanakyapulse.onrender.com/api/v1/ml/health
           echo
           echo "ML service connection responded successfully."
