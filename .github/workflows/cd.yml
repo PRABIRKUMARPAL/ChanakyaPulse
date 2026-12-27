@@ -152,4 +152,4 @@ jobs:
       - name: Health Check
         run: |
           timeout 300 bash -c \
-            'until curl -f http://${{ secrets.PRODUCTION_HOST }}/health; do sleep 5; done'
+            'until curl -fsS http://${{ secrets.PRODUCTION_HOST }}:8000/health && curl -fsS http://${{ secrets.PRODUCTION_HOST }}:3000/; do sleep 5; done'
