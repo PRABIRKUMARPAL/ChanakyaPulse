@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 class StockPredictor:
     """Historical-return baseline and Monte Carlo risk simulator.
 
-    These outputs are statistical scenarios, not guaranteed price predictions.
+    Outputs are statistical scenarios, not guaranteed price predictions.
     """
 
     def __init__(self, mlflow_client):
@@ -31,9 +31,13 @@ class StockPredictor:
         return history
 
     @staticmethod
-    def _daily_log_returns(closes: np.ndarray) -> np.ndarray:
+    def _valid_closes(closes: np.ndarray) -> np.ndarray:
         values = np.asarray(closes, dtype=float)
-        values = values[np.isfinite(values) & (values > 0)]
+        return values[np.isfinite(values) & (values > 0)]
+
+    @classmethod
+    def _daily_log_returns(cls, closes: np.ndarray) -> np.ndarray:
+        values = cls._valid_closes(closes)
         if values.size < 51:
             raise ValueError("At least 51 valid daily closing prices are required")
         returns = np.diff(np.log(values))
@@ -45,16 +49,14 @@ class StockPredictor:
         if not 1 <= days <= 365:
             raise ValueError("days must be between 1 and 365")
         history = await self.get_historical_data(symbol, "2y")
-        closes = history["Close"].dropna().to_numpy(dtype=float)
+        closes = self._valid_closes(history["Close"].dropna().to_numpy(dtype=float))
         returns = self._daily_log_returns(closes)
         last_price = float(closes[-1])
         recent = returns[-60:]
         drift = float(np.mean(recent))
         volatility = float(np.std(recent, ddof=1))
         rng = np.random.default_rng()
-        shocks = rng.normal(
-            loc=drift, scale=volatility, size=(1000, days)
-        )
+        shocks = rng.normal(loc=drift, scale=volatility, size=(1000, days))
         paths = last_price * np.exp(np.cumsum(shocks, axis=1))
         mean_path = np.mean(paths, axis=0)
         result = {
@@ -68,6 +70,7 @@ class StockPredictor:
                 "lower_68": np.percentile(paths, 16, axis=0).tolist(),
                 "upper_68": np.percentile(paths, 84, axis=0).tolist(),
             },
+            "daily_log_return_drift": drift,
             "daily_log_return_volatility": volatility,
             "trend": "bullish" if drift > 0 else "bearish" if drift < 0 else "neutral",
             "forecast_date": datetime.now(timezone.utc).isoformat(),
@@ -75,6 +78,7 @@ class StockPredictor:
             "disclaimer": "Scenario analysis only; not investment advice or a guaranteed forecast.",
         }
         self.mlflow_client.log_metric("forecast_daily_volatility", volatility)
+        self.mlflow_client.log_metric("forecast_daily_drift", drift)
         self.mlflow_client.log_param("forecast_days", days)
         return result
 
@@ -86,7 +90,7 @@ class StockPredictor:
         if not 1 <= days <= 1_000:
             raise ValueError("days must be between 1 and 1000")
         history = await self.get_historical_data(symbol, "5y")
-        closes = history["Close"].dropna().to_numpy(dtype=float)
+        closes = self._valid_closes(history["Close"].dropna().to_numpy(dtype=float))
         returns = self._daily_log_returns(closes)
         last_price = float(closes[-1])
         mu = float(np.mean(returns))
@@ -98,6 +102,16 @@ class StockPredictor:
         paths = last_price * np.exp(np.cumsum(shocks, axis=1))
         final_prices = paths[:, -1]
         expected_price = float(np.mean(final_prices))
+        terminal_p05 = float(np.percentile(final_prices, 5))
+        terminal_p01 = float(np.percentile(final_prices, 1))
+
+        paths_with_initial = np.column_stack(
+            [np.full(simulations, last_price), paths]
+        )
+        running_peaks = np.maximum.accumulate(paths_with_initial, axis=1)
+        drawdowns = paths_with_initial / running_peaks - 1.0
+        worst_drawdown = float(np.min(drawdowns))
+
         result = {
             "symbol": symbol.strip().upper(),
             "current_price": last_price,
@@ -105,8 +119,10 @@ class StockPredictor:
             "time_horizon_days": days,
             "expected_price": expected_price,
             "expected_return": float(expected_price / last_price - 1),
-            "value_at_risk_95": float(np.percentile(final_prices, 5)),
-            "value_at_risk_99": float(np.percentile(final_prices, 1)),
+            "value_at_risk_95": terminal_p05,
+            "value_at_risk_99": terminal_p01,
+            "terminal_price_percentile_05": terminal_p05,
+            "terminal_price_percentile_01": terminal_p01,
             "probabilities": {
                 "profit": float(np.mean(final_prices > last_price)),
                 "20_percent_gain": float(np.mean(final_prices > last_price * 1.2)),
@@ -116,12 +132,14 @@ class StockPredictor:
                 "daily_volatility": sigma,
                 "annualized_volatility": float(sigma * np.sqrt(252)),
                 "annualized_sharpe_ratio": float(mu / sigma * np.sqrt(252)) if sigma else 0.0,
-                "worst_simulated_path_return": float(np.min(paths[:, -1] / last_price - 1)),
+                "worst_simulated_terminal_return": float(np.min(final_prices / last_price - 1)),
+                "worst_simulated_max_drawdown": worst_drawdown,
             },
             "simulation_date": datetime.now(timezone.utc).isoformat(),
             "model": "historical_log_return_monte_carlo",
             "disclaimer": "Simulated scenarios based on historical returns; not a prediction or investment recommendation.",
         }
         self.mlflow_client.log_metric("mc_expected_return", result["expected_return"])
-        self.mlflow_client.log_metric("mc_var_95", result["value_at_risk_95"])
+        self.mlflow_client.log_metric("mc_terminal_price_p05", terminal_p05)
+        self.mlflow_client.log_metric("mc_worst_drawdown", worst_drawdown)
         return result
