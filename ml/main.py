@@ -15,6 +15,7 @@ from services.earnings_summarizer import EarningsSummarizer
 from services.news_sentiment import NewsSentimentAnalyzer
 from services.pro_predictor import StockPredictor
 from services.research_pipeline import ResearchPipeline
+from agents.research_agents import ChiefIntelligenceAgent
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO)
@@ -26,6 +27,7 @@ sentiment_analyzer = None
 stock_predictor = None
 mlflow_client = None
 research_pipeline = None
+chief_intelligence_agent = None
 
 
 class CorrelationRequest(BaseModel):
@@ -62,13 +64,14 @@ class ResearchRequest(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global correlation_finder, earnings_summarizer, sentiment_analyzer, stock_predictor, mlflow_client, research_pipeline
+    global correlation_finder, earnings_summarizer, sentiment_analyzer, stock_predictor, mlflow_client, research_pipeline, chief_intelligence_agent
     mlflow_client = MLflowClient()
     correlation_finder = CorrelationFinder(mlflow_client)
     earnings_summarizer = EarningsSummarizer(mlflow_client)
     sentiment_analyzer = NewsSentimentAnalyzer(mlflow_client)
     stock_predictor = StockPredictor(mlflow_client)
     research_pipeline = ResearchPipeline(stock_predictor, sentiment_analyzer, mlflow_client)
+    chief_intelligence_agent = ChiefIntelligenceAgent()
     logger.info("ML service initialized; transformer weights load on first request.")
     yield
     logger.info("ML service stopped.")
@@ -198,3 +201,16 @@ async def research_stock(symbol: str, request: ResearchRequest):
 
 if __name__ == "__main__":
     uvicorn.run("main:app", host="0.0.0.0", port=8001, reload=settings.DEBUG)
+
+@app.post("/api/agents/research/{symbol}")
+async def agentic_research_stock(symbol: str, request: ResearchRequest):
+    """Run the core research pipeline, then coordinate all 14 specialist agents."""
+    try:
+        research = await research_pipeline.analyze(symbol, request.portfolio_symbols)
+        research["agentic_analysis"] = chief_intelligence_agent.analyze(research)
+        return research
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Agentic research failed for %s", symbol)
+        raise HTTPException(status_code=502, detail="Agentic research unavailable") from exc
