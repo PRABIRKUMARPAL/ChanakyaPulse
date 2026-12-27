@@ -138,10 +138,25 @@ jobs:
     needs: build-and-push
     runs-on: ubuntu-latest
     steps:
+      - name: Verify Vercel frontend
+        run: |
+          echo "Checking the public Vercel frontend..."
+          curl --fail --silent --show-error --retry 6 --retry-delay 10 --retry-all-errors \
+            https://chanakya-pulse-aokpf0tsj-prabirkumarpals-projects.vercel.app/ -o /dev/null
+          echo "Vercel frontend responded successfully."
+
       - name: Verify Render backend health
         run: |
-          echo "Checking the Render production API health endpoint..."
+          echo "Checking the Render backend..."
           curl --fail --silent --show-error --retry 18 --retry-delay 10 --retry-all-errors \
             https://chanakyapulse.onrender.com/health
           echo
-          echo "Backend health endpoint responded successfully."
+          echo "Render backend responded successfully."
+
+      - name: Verify production ML service connection
+        run: |
+          echo "Checking the backend-to-ML-service connection..."
+          curl --fail --silent --show-error --retry 3 --retry-delay 10 \
+            https://chanakyapulse.onrender.com/api/v1/ml/health
+          echo
+          echo "ML service connection responded successfully."
