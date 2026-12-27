@@ -22,6 +22,10 @@ class NewsRequest(BaseModel):
     news_text: str = Field(min_length=1, max_length=20_000)
 
 
+class ResearchRequest(BaseModel):
+    portfolio_symbols: list[str] = Field(default_factory=list, max_length=10)
+
+
 async def get_ml_client():
     async with httpx.AsyncClient(
         base_url=settings.ML_SERVICE_URL.rstrip("/"),
@@ -80,3 +84,8 @@ async def monte_carlo_simulation(symbol: str, simulations: int = 1000, days: int
 @router.get("/health")
 async def ml_health_check(client: httpx.AsyncClient = Depends(get_ml_client)):
     return await _forward(client, "GET", "/health")
+
+
+@router.post("/research/{symbol}")
+async def research_stock(symbol: str, request: ResearchRequest, client: httpx.AsyncClient = Depends(get_ml_client)):
+    return await _forward(client, "POST", f"/api/research/{symbol}", json=request.model_dump())
