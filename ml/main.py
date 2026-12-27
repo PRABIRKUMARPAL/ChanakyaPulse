@@ -14,6 +14,7 @@ from services.correlation_finder import CorrelationFinder
 from services.earnings_summarizer import EarningsSummarizer
 from services.news_sentiment import NewsSentimentAnalyzer
 from services.pro_predictor import StockPredictor
+from services.research_pipeline import ResearchPipeline
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO)
@@ -24,6 +25,7 @@ earnings_summarizer = None
 sentiment_analyzer = None
 stock_predictor = None
 mlflow_client = None
+research_pipeline = None
 
 
 class CorrelationRequest(BaseModel):
@@ -54,14 +56,19 @@ class MonteCarloRequest(BaseModel):
     days: int = Field(default=252, ge=1, le=1_000)
 
 
+class ResearchRequest(BaseModel):
+    portfolio_symbols: list[str] = Field(default_factory=list, max_length=10)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global correlation_finder, earnings_summarizer, sentiment_analyzer, stock_predictor, mlflow_client
+    global correlation_finder, earnings_summarizer, sentiment_analyzer, stock_predictor, mlflow_client, research_pipeline
     mlflow_client = MLflowClient()
     correlation_finder = CorrelationFinder(mlflow_client)
     earnings_summarizer = EarningsSummarizer(mlflow_client)
     sentiment_analyzer = NewsSentimentAnalyzer(mlflow_client)
     stock_predictor = StockPredictor(mlflow_client)
+    research_pipeline = ResearchPipeline(stock_predictor, sentiment_analyzer, mlflow_client)
     logger.info("ML service initialized; transformer weights load on first request.")
     yield
     logger.info("ML service stopped.")
@@ -176,6 +183,17 @@ async def monte_carlo_simulation(request: MonteCarloRequest):
     except Exception as exc:
         logger.exception("Monte Carlo simulation failed")
         raise HTTPException(status_code=502, detail="Monte Carlo simulation unavailable") from exc
+
+
+@app.post("/api/research/{symbol}")
+async def research_stock(symbol: str, request: ResearchRequest):
+    try:
+        return await research_pipeline.analyze(symbol, request.portfolio_symbols)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Research pipeline failed for %s", symbol)
+        raise HTTPException(status_code=502, detail="Stock research pipeline unavailable") from exc
 
 
 if __name__ == "__main__":
