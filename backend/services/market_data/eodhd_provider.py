@@ -46,11 +46,21 @@ class EODHDProvider:
             payload = response.json()
         except requests.RequestException as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
+            # requests exceptions may include the complete URL, including the
+            # query-string API token. Never chain or log the raw exception.
             if status in (401, 403):
-                raise EODHDError("EODHD authentication or subscription access failed") from exc
-            raise EODHDError("EODHD request failed; check network, symbol, and provider status") from exc
-        except ValueError as exc:
-            raise EODHDError("EODHD returned invalid JSON") from exc
+                raise EODHDError(
+                    "EODHD authentication or subscription access failed"
+                ) from None
+            if status == 404:
+                raise EODHDError(
+                    "EODHD resource was not found; verify the ticker and exchange"
+                ) from None
+            raise EODHDError(
+                "EODHD request failed; check network and provider status"
+            ) from None
+        except ValueError:
+            raise EODHDError("EODHD returned invalid JSON") from None
 
         if isinstance(payload, dict) and payload.get("error"):
             raise EODHDError(f"EODHD API error: {payload['error']}")
