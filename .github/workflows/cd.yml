@@ -157,7 +157,7 @@ jobs:
           [ -n "$PRODUCTION_USER" ] || missing+=("PRODUCTION_USER")
           [ -n "$PRODUCTION_SSH_KEY" ] || missing+=("PRODUCTION_SSH_KEY")
           if [ "${#missing[@]}" -gt 0 ]; then
-            printf '::error::Missing GitHub Actions secrets: %s\\n' "${missing[*]}"
+            echo "::error::Missing GitHub Actions secrets: ${missing[*]}"
             exit 1
           fi
 
@@ -182,10 +182,10 @@ jobs:
             docker-compose -f docker-compose.prod.yml pull
             docker-compose -f docker-compose.prod.yml up -d
             docker system prune -f
-      env:
-        GHCR_USERNAME: ${{ github.actor }}
-        GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        IMAGE_TAG: ${{ github.sha }}
+        env:
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_TAG: ${{ github.sha }}
 
       - name: Health Check
         run: |
