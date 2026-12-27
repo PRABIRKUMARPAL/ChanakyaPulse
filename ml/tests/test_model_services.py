@@ -72,11 +72,11 @@ def test_invalid_forecast_horizon():
 
 def test_stooq_fallback_when_yahoo_returns_empty():
     predictor = StockPredictor(FakeMLflow())
-    stooq_csv = (
-        "Date,Open,High,Low,Close,Volume\\n"
-        "2026-01-02,100,102,99,101,100000\\n"
-        "2026-01-05,101,103,100,102,110000\\n"
-    )
+    stooq_csv = "\\n".join([
+        "Date,Open,High,Low,Close,Volume",
+        "2026-01-02,100,102,99,101,100000",
+        "2026-01-05,101,103,100,102,110000",
+    ])
     response = Mock()
     response.text = stooq_csv
     response.raise_for_status.return_value = None
