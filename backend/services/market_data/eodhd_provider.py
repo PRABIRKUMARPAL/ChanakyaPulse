@@ -35,6 +35,8 @@ class EODHDProvider:
             raise EODHDError("EODHD_API_KEY is not configured")
         query = dict(params or {})
         query.update({"api_token": self.api_key, "fmt": "json"})
+        error_message = None
+        payload = None
         try:
             response = self.session.get(
                 f"{self.base_url}/{path.lstrip('/')}",
@@ -46,21 +48,20 @@ class EODHDProvider:
             payload = response.json()
         except requests.RequestException as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
-            # requests exceptions may include the complete URL, including the
-            # query-string API token. Never chain or log the raw exception.
+            # Store only a sanitized message. Raise after leaving the except
+            # block so the original exception (which may contain the API token
+            # in its URL) is not retained as exception context.
             if status in (401, 403):
-                raise EODHDError(
-                    "EODHD authentication or subscription access failed"
-                ) from None
-            if status == 404:
-                raise EODHDError(
-                    "EODHD resource was not found; verify the ticker and exchange"
-                ) from None
-            raise EODHDError(
-                "EODHD request failed; check network and provider status"
-            ) from None
+                error_message = "EODHD authentication or subscription access failed"
+            elif status == 404:
+                error_message = "EODHD resource was not found; verify the ticker and exchange"
+            else:
+                error_message = "EODHD request failed; check network and provider status"
         except ValueError:
-            raise EODHDError("EODHD returned invalid JSON") from None
+            error_message = "EODHD returned invalid JSON"
+
+        if error_message:
+            raise EODHDError(error_message)
 
         if isinstance(payload, dict) and payload.get("error"):
             raise EODHDError(f"EODHD API error: {payload['error']}")
