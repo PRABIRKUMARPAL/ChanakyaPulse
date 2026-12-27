@@ -86,7 +86,7 @@ export default function MarketOverviewPage() {
             const stock = stocks[symbol]
             const positive = (stock?.change ?? 0) >= 0
             return (
-              <article key={symbol} className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+              <Link href={`/research/${encodeURIComponent(symbol)}`} key={symbol} className="block rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition-all hover:-translate-y-1 hover:border-blue-400 hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <p className="text-sm font-medium text-gray-500">{symbol}</p>
@@ -113,7 +113,7 @@ export default function MarketOverviewPage() {
                 ) : (
                   <p className="mt-5 text-sm text-gray-500">Data unavailable for this symbol.</p>
                 )}
-              </article>
+              </Link>
             )
           })}
         </div>
