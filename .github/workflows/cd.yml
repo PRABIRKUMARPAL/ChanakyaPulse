@@ -173,7 +173,7 @@ jobs:
             cd /opt/stock-analyzer
             test -f .env || { echo "Missing /opt/stock-analyzer/.env"; exit 1; }
             for name in DB_USER DB_PASSWORD SECRET_KEY CORS_ORIGINS NEXT_PUBLIC_API_URL; do
-              grep -qE "^\\${name}=.+" .env || { echo "Missing or empty ${name} in server .env"; exit 1; }
+              grep -Eq "^${name}=.+$" .env || { echo "Missing or empty ${name} in server .env"; exit 1; }
             done
             printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
             git pull origin main
@@ -182,10 +182,10 @@ jobs:
             docker-compose -f docker-compose.prod.yml pull
             docker-compose -f docker-compose.prod.yml up -d
             docker system prune -f
-          env:
-            GHCR_USERNAME: ${{ github.actor }}
-            GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-            IMAGE_TAG: ${{ github.sha }}
+      env:
+        GHCR_USERNAME: ${{ github.actor }}
+        GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        IMAGE_TAG: ${{ github.sha }}
 
       - name: Health Check
         run: |
