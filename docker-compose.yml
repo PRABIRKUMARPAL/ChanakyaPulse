@@ -8,10 +8,14 @@ services:
       SECRET_KEY: ${SECRET_KEY:-local-compose-secret-change-this-before-sharing-123}
       DATABASE_URL: sqlite:////app/data/chanakya_pulse.db
       CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      ML_SERVICE_URL: http://ml-service:8001
     ports:
       - "8000:8000"
     volumes:
       - backend_data:/app/data
+    depends_on:
+      ml-service:
+        condition: service_healthy
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
@@ -35,7 +39,6 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # Existing ML/experiment services retained without changing model code.
   ml-service:
     build: ./ml
     ports:
@@ -45,15 +48,18 @@ services:
       MLFLOW_TRACKING_URI: http://mlflow:5000
       REDIS_URL: redis://redis:6379/0
     depends_on:
-      - mlflow
-      - redis
+      mlflow:
+        condition: service_started
+      redis:
+        condition: service_started
     volumes:
       - ./ml/models:/app/models
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health', timeout=5)"]
       interval: 30s
       timeout: 10s
-      retries: 3
+      retries: 5
+      start_period: 60s
 
   mlflow:
     image: ghcr.io/mlflow/mlflow:2.9.2
