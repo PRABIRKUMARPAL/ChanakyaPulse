@@ -16,6 +16,7 @@ type ResearchResult = {
   portfolio_risk: { symbols_analyzed: string[]; annualized_volatility: number | null; historical_var_95: number | null; method?: string }
   research_score: { score: number; scale: string; confidence: string; components: { factor: string; score: number; weight: number }[] }
   limitations: string[]
+  agentic_analysis?: { orchestrator: string; agent_count: number; completed_count: number; unavailable_count: number; agents: { agent: string; status: string; conclusion: string; evidence: string[]; confidence: string }[]; disclaimer: string }
 }
 
 const pct = (value?: number | null) => value == null ? 'Unavailable' : `${(value * 100).toFixed(2)}%`
@@ -125,6 +126,28 @@ export default function StockResearchPage() {
             <h2 className="text-lg font-semibold text-gray-900">News evidence</h2>
             {result.news_sentiment.headlines?.length ? <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-gray-700">{result.news_sentiment.headlines.map((headline, index) => <li key={index}>{headline}</li>)}</ul> : <p className="mt-2 text-sm text-gray-500">No usable headlines were returned by the configured provider.</p>}
           </section>
+
+
+          {result.agentic_analysis && (
+            <section className="rounded-xl border bg-white p-5">
+              <h2 className="text-lg font-semibold text-gray-900">Agentic Intelligence Council</h2>
+              <p className="mt-1 text-sm text-gray-500">{result.agentic_analysis.orchestrator} · {result.agentic_analysis.agent_count} agents · {result.agentic_analysis.completed_count} completed · {result.agentic_analysis.unavailable_count} unavailable</p>
+              <div className="mt-4 grid gap-3 md:grid-cols-2">
+                {result.agentic_analysis.agents.map(agent => (
+                  <article key={agent.agent} className="rounded-lg border p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="font-semibold text-gray-900">{agent.agent}</h3>
+                      <span className="rounded-full bg-gray-100 px-2 py-1 text-xs text-gray-700">{agent.status}</span>
+                    </div>
+                    <p className="mt-2 text-sm text-gray-800">{agent.conclusion}</p>
+                    <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-gray-600">{agent.evidence.map((item, index) => <li key={index}>{item}</li>)}</ul>
+                    <p className="mt-2 text-xs text-gray-400">Confidence: {agent.confidence}</p>
+                  </article>
+                ))}
+              </div>
+              <p className="mt-4 text-xs text-gray-500">{result.agentic_analysis.disclaimer}</p>
+            </section>
+          )}
 
           <section className="rounded-xl border border-amber-200 bg-amber-50 p-5">
             <h2 className="font-semibold text-amber-900">Uncertainty and limitations</h2>
