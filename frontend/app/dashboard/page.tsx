@@ -91,9 +91,9 @@ if (authLoading) {
 
         <a
           href="/market-overview"
-          className="block cursor-pointer bg-white p-6 rounded-lg shadow hover:shadow-lg transition-shadow focus:outline-none focus:ring-2 focus:ring-blue-500"
+          className="group block cursor-pointer rounded-xl border border-gray-200 bg-white p-6 shadow-sm transition-all duration-200 hover:-translate-y-1 hover:border-blue-400 hover:bg-blue-50 hover:shadow-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
         >
-          <h3 className="text-lg font-semibold mb-2">📈 Market Overview</h3>
+          <h3 className="mb-2 text-lg font-semibold text-gray-900 transition-colors group-hover:text-blue-700">📈 Market Overview</h3>
           <p className="text-gray-600">Real-time market data and trends</p>
           <span className="mt-3 inline-block text-sm font-medium text-blue-600">View market →</span>
         </a>
@@ -102,7 +102,7 @@ if (authLoading) {
           href="/price-alerts"
           className="block cursor-pointer bg-white p-6 rounded-lg shadow hover:shadow-lg transition-shadow focus:outline-none focus:ring-2 focus:ring-blue-500"
         >
-          <h3 className="text-lg font-semibold mb-2">🔔 Price Alerts</h3>
+          <h3 className="mb-2 text-lg font-semibold text-gray-900 transition-colors group-hover:text-blue-700">🔔 Price Alerts</h3>
           <p className="text-gray-600">Create and manage your price alert rules</p>
           <span className="mt-3 inline-block text-sm font-medium text-blue-600">Manage alerts →</span>
         </a>
