@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: chanakyapulse-ml
+    runtime: docker
+    rootDir: ml
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    plan: free
+    envVars:
+      - key: PYTHONUNBUFFERED
+        value: "1"
