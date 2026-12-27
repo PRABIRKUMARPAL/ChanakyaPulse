@@ -107,6 +107,15 @@ jobs:
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/backend:${{ github.sha }}
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/backend:latest
 
+      - name: Validate frontend API configuration
+        env:
+          NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL }}
+        run: |
+          if [ -z "$NEXT_PUBLIC_API_URL" ]; then
+            echo "::error::Set the repository variable NEXT_PUBLIC_API_URL to the public backend API URL ending in /api/v1."
+            exit 1
+          fi
+
       - name: Build and Push Frontend
         uses: docker/build-push-action@v6
         with:
@@ -133,20 +142,50 @@ jobs:
     needs: build-and-push
     runs-on: ubuntu-latest
     environment: production
+    permissions:
+      contents: read
+      packages: read
     steps:
+      - name: Validate deployment secrets
+        env:
+          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
+          PRODUCTION_USER: ${{ secrets.PRODUCTION_USER }}
+          PRODUCTION_SSH_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
+        run: |
+          missing=()
+          [ -n "$PRODUCTION_HOST" ] || missing+=("PRODUCTION_HOST")
+          [ -n "$PRODUCTION_USER" ] || missing+=("PRODUCTION_USER")
+          [ -n "$PRODUCTION_SSH_KEY" ] || missing+=("PRODUCTION_SSH_KEY")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            printf '::error::Missing GitHub Actions secrets: %s\\n' "${missing[*]}"
+            exit 1
+          fi
+
       - name: Deploy to production host
         uses: appleboy/ssh-action@v1.0.0
         with:
           host: ${{ secrets.PRODUCTION_HOST }}
           username: ${{ secrets.PRODUCTION_USER }}
           key: ${{ secrets.PRODUCTION_SSH_KEY }}
+          envs: GHCR_USERNAME,GHCR_TOKEN,IMAGE_TAG
           script: |
+            set -e
             cd /opt/stock-analyzer
+            test -f .env || { echo "Missing /opt/stock-analyzer/.env"; exit 1; }
+            for name in DB_USER DB_PASSWORD SECRET_KEY CORS_ORIGINS NEXT_PUBLIC_API_URL; do
+              grep -qE "^\\${name}=.+" .env || { echo "Missing or empty ${name} in server .env"; exit 1; }
+            done
+            printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
             git pull origin main
-            export IMAGE_TAG=${{ github.sha }}
+            export IMAGE_TAG="$IMAGE_TAG"
+            docker-compose -f docker-compose.prod.yml config --quiet
             docker-compose -f docker-compose.prod.yml pull
             docker-compose -f docker-compose.prod.yml up -d
             docker system prune -f
+          env:
+            GHCR_USERNAME: ${{ github.actor }}
+            GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            IMAGE_TAG: ${{ github.sha }}
 
       - name: Health Check
         run: |
