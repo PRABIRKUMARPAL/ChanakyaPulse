@@ -72,7 +72,7 @@ def test_invalid_forecast_horizon():
 
 def test_stooq_fallback_when_yahoo_returns_empty():
     predictor = StockPredictor(FakeMLflow())
-    stooq_csv = "\\n".join([
+    stooq_csv = "\n".join([
         "Date,Open,High,Low,Close,Volume",
         "2026-01-02,100,102,99,101,100000",
         "2026-01-05,101,103,100,102,110000",
