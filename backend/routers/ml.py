@@ -89,3 +89,8 @@ async def ml_health_check(client: httpx.AsyncClient = Depends(get_ml_client)):
 @router.post("/research/{symbol}")
 async def research_stock(symbol: str, request: ResearchRequest, client: httpx.AsyncClient = Depends(get_ml_client)):
     return await _forward(client, "POST", f"/api/research/{symbol}", json=request.model_dump())
+
+
+@router.post("/agents/research/{symbol}")
+async def agentic_research_stock(symbol: str, request: ResearchRequest, client: httpx.AsyncClient = Depends(get_ml_client)):
+    return await _forward(client, "POST", f"/api/agents/research/{symbol}", json=request.model_dump())
