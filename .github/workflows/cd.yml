@@ -178,7 +178,7 @@ jobs:
             printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
             git pull origin main
             export IMAGE_TAG="$IMAGE_TAG"
-            docker-compose -f docker-compose.prod.yml config --quiet
+            docker-compose -f docker-compose.prod.yml config >/dev/null
             docker-compose -f docker-compose.prod.yml pull
             docker-compose -f docker-compose.prod.yml up -d
             docker system prune -f
