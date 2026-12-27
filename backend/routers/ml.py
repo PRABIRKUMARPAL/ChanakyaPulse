@@ -9,6 +9,11 @@ router = APIRouter(prefix="/ml", tags=["machine-learning"])
 ML_SERVICE_URL = os.getenv("ML_SERVICE_URL", "http://127.0.0.1:8001")
 
 
+class CorrelationRequest(BaseModel):
+    symbols: list[str] = Field(min_length=2, max_length=50)
+    period: str = Field(default="1y", min_length=1, max_length=20)
+
+
 class EarningsRequest(BaseModel):
     transcript_text: str = Field(min_length=1, max_length=100_000)
 
@@ -35,8 +40,8 @@ async def _forward(client: httpx.AsyncClient, method: str, path: str, **kwargs):
 
 
 @router.post("/correlation/find")
-async def find_correlations(symbols: list[str], period: str = "1y", client: httpx.AsyncClient = Depends(get_ml_client)):
-    return await _forward(client, "POST", "/api/correlation/find", json={"symbols": symbols, "period": period})
+async def find_correlations(request: CorrelationRequest, client: httpx.AsyncClient = Depends(get_ml_client)):
+    return await _forward(client, "POST", "/api/correlation/find", json=request.model_dump())
 
 
 @router.get("/correlation/matrix")
