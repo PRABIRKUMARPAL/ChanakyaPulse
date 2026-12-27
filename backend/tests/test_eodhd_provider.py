@@ -25,6 +25,16 @@ class FakeSession:
         return FakeResponse(self.payload)
 
 
+class FailingSession:
+    def get(self, url, **kwargs):
+        response = requests.Response()
+        response.status_code = 404
+        raise requests.HTTPError(
+            f"404 for {url}?api_token=secret-test-token",
+            response=response,
+        )
+
+
 def test_eod_rows_are_normalized_and_sorted():
     session = FakeSession([
         {"date": "2026-01-05", "open": 10, "high": 12, "low": 9,
@@ -58,3 +68,18 @@ def test_empty_symbol_search_is_rejected():
     provider = EODHDProvider(api_key="test-token", session=FakeSession([]))
     with pytest.raises(ValueError, match="search query"):
         provider.search_symbols("  ")
+
+
+def test_request_errors_do_not_expose_or_chain_api_token():
+    provider = EODHDProvider(
+        api_key="secret-test-token",
+        session=FailingSession(),
+    )
+
+    with pytest.raises(EODHDError) as captured:
+        provider.get_eod("AAPL.US")
+
+    assert "secret-test-token" not in str(captured.value)
+    assert captured.value.__cause__ is None
+    assert captured.value.__context__ is None
+    assert "not found" in str(captured.value)

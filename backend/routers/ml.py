@@ -1,12 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException
 import httpx
 import logging
-import os
 from pydantic import BaseModel, Field
+
+from backend.config.settings import settings
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/ml", tags=["machine-learning"])
-ML_SERVICE_URL = os.getenv("ML_SERVICE_URL", "http://127.0.0.1:8001")
 
 
 class CorrelationRequest(BaseModel):
@@ -23,7 +23,10 @@ class NewsRequest(BaseModel):
 
 
 async def get_ml_client():
-    async with httpx.AsyncClient(base_url=ML_SERVICE_URL, timeout=120.0) as client:
+    async with httpx.AsyncClient(
+        base_url=settings.ML_SERVICE_URL.rstrip("/"),
+        timeout=httpx.Timeout(120.0, connect=5.0),
+    ) as client:
         yield client
 
 
@@ -33,10 +36,15 @@ async def _forward(client: httpx.AsyncClient, method: str, path: str, **kwargs):
         response.raise_for_status()
         return response.json()
     except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=exc.response.status_code, detail=exc.response.text) from exc
-    except httpx.HTTPError as exc:
-        logger.exception("ML service connection failed")
-        raise HTTPException(status_code=502, detail="ML service unavailable") from exc
+        # Do not expose arbitrary upstream response bodies to API consumers.
+        logger.warning("ML service returned HTTP %s for %s", exc.response.status_code, path)
+        raise HTTPException(
+            status_code=502,
+            detail="ML service rejected the request or returned an upstream error",
+        ) from None
+    except httpx.HTTPError:
+        logger.exception("ML service connection failed for %s", path)
+        raise HTTPException(status_code=502, detail="ML service unavailable") from None
 
 
 @router.post("/correlation/find")
