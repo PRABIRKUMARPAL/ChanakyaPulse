@@ -254,3 +254,14 @@ export const healthAPI = {
 }
 
 export const healthCheck = healthAPI.check
+
+
+/* Explainable ML research API */
+export const researchAPI = {
+  analyzeStock: async (symbol: string, portfolioSymbols: string[] = []) => {
+    const response = await api.post(`/ml/research/${encodeURIComponent(symbol)}`, {
+      portfolio_symbols: portfolioSymbols,
+    })
+    return response.data
+  },
+}
