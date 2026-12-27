@@ -15,6 +15,7 @@ services:
     restart: unless-stopped
 
   backend:
+    image: ghcr.io/prabirkumarpal/chanakyapulse/backend:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: backend/Dockerfile
@@ -38,6 +39,7 @@ services:
       retries: 3
 
   frontend:
+    image: ghcr.io/prabirkumarpal/chanakyapulse/frontend:${IMAGE_TAG:-latest}
     build:
       context: ./frontend
       dockerfile: Dockerfile
@@ -72,6 +74,7 @@ services:
     restart: unless-stopped
 
   ml-service:
+    image: ghcr.io/prabirkumarpal/chanakyapulse/ml-service:${IMAGE_TAG:-latest}
     build: ./ml
     environment:
       DEBUG: "false"
