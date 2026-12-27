@@ -15,7 +15,9 @@ export default function DashboardLayout({
   const navigation = [
     { name: 'Dashboard', href: '/dashboard' },
     { name: 'Portfolio', href: '/portfolio' },
-    { name: 'Watchlist', href: '/watchlist' }, // ✅ fixed path
+    { name: 'Watchlist', href: '/watchlist' },
+    { name: 'Market Overview', href: '/market-overview' },
+    { name: 'Price Alerts', href: '/price-alerts' },
   ]
 
   return (
