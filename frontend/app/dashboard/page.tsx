@@ -89,23 +89,23 @@ if (authLoading) {
           <p className="text-gray-600">View and manage your investments</p>
         </Link>
 
-        <Link
+        <a
           href="/market-overview"
-          className="block bg-white p-6 rounded-lg shadow hover:shadow-lg transition-shadow focus:outline-none focus:ring-2 focus:ring-blue-500"
+          className="block cursor-pointer bg-white p-6 rounded-lg shadow hover:shadow-lg transition-shadow focus:outline-none focus:ring-2 focus:ring-blue-500"
         >
           <h3 className="text-lg font-semibold mb-2">📈 Market Overview</h3>
           <p className="text-gray-600">Real-time market data and trends</p>
           <span className="mt-3 inline-block text-sm font-medium text-blue-600">View market →</span>
-        </Link>
+        </a>
 
-        <Link
+        <a
           href="/price-alerts"
-          className="block bg-white p-6 rounded-lg shadow hover:shadow-lg transition-shadow focus:outline-none focus:ring-2 focus:ring-blue-500"
+          className="block cursor-pointer bg-white p-6 rounded-lg shadow hover:shadow-lg transition-shadow focus:outline-none focus:ring-2 focus:ring-blue-500"
         >
           <h3 className="text-lg font-semibold mb-2">🔔 Price Alerts</h3>
           <p className="text-gray-600">Create and manage your price alert rules</p>
           <span className="mt-3 inline-block text-sm font-medium text-blue-600">Manage alerts →</span>
-        </Link>
+        </a>
       </div>
 
       {/* Historical performance is not yet backed by a persisted time-series endpoint. */}
