@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 
 // Define routes that require authentication
-const protectedRoutes = ['/dashboard', '/portfolio', '/watchlist']
+const protectedRoutes = ['/dashboard', '/portfolio', '/watchlist', '/market-overview', '/price-alerts']
 // Define public routes that should redirect to dashboard if authenticated
 const publicRoutes = ['/login', '/register', '/']
 
