@@ -132,55 +132,16 @@ jobs:
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/ml-service:latest
 
   deploy:
+    # Production is hosted on Vercel (frontend) and Render (backend), not on a
+    # user-managed SSH VM. Git integrations on those platforms deploy main.
+    # This job verifies the Render API is reachable after the build checks.
     needs: build-and-push
     runs-on: ubuntu-latest
-    environment: production
-    permissions:
-      contents: read
-      packages: read
     steps:
-      - name: Validate deployment secrets
-        env:
-          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
-          PRODUCTION_USER: ${{ secrets.PRODUCTION_USER }}
-          PRODUCTION_SSH_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
+      - name: Verify Render backend health
         run: |
-          missing=()
-          [ -n "$PRODUCTION_HOST" ] || missing+=("PRODUCTION_HOST")
-          [ -n "$PRODUCTION_USER" ] || missing+=("PRODUCTION_USER")
-          [ -n "$PRODUCTION_SSH_KEY" ] || missing+=("PRODUCTION_SSH_KEY")
-          if [ "${#missing[@]}" -gt 0 ]; then
-            echo "::error::Missing GitHub Actions secrets: ${missing[*]}"
-            exit 1
-          fi
-
-      - name: Deploy to production host
-        uses: appleboy/ssh-action@v1.0.0
-        with:
-          host: ${{ secrets.PRODUCTION_HOST }}
-          username: ${{ secrets.PRODUCTION_USER }}
-          key: ${{ secrets.PRODUCTION_SSH_KEY }}
-          envs: GHCR_USERNAME,GHCR_TOKEN,IMAGE_TAG
-          script: |
-            set -e
-            cd /opt/stock-analyzer
-            test -f .env || { echo "Missing /opt/stock-analyzer/.env"; exit 1; }
-            for name in DB_USER DB_PASSWORD SECRET_KEY CORS_ORIGINS NEXT_PUBLIC_API_URL; do
-              grep -Eq "^${name}=.+$" .env || { echo "Missing or empty ${name} in server .env"; exit 1; }
-            done
-            printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin
-            git pull origin main
-            export IMAGE_TAG="$IMAGE_TAG"
-            docker-compose -f docker-compose.prod.yml config >/dev/null
-            docker-compose -f docker-compose.prod.yml pull
-            docker-compose -f docker-compose.prod.yml up -d
-            docker system prune -f
-        env:
-          GHCR_USERNAME: ${{ github.actor }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGE_TAG: ${{ github.sha }}
-
-      - name: Health Check
-        run: |
-          timeout 300 bash -c \
-            'until curl -fsS http://${{ secrets.PRODUCTION_HOST }}:8000/health && curl -fsS http://${{ secrets.PRODUCTION_HOST }}:3000/; do sleep 5; done'
+          echo "Checking the Render production API health endpoint..."
+          curl --fail --silent --show-error --retry 18 --retry-delay 10 --retry-all-errors \
+            https://chanakyapulse.onrender.com/health
+          echo
+          echo "Backend health endpoint responded successfully."
