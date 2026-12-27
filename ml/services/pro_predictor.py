@@ -1,33 +1,118 @@
 import asyncio
+import io
 import logging
 from datetime import datetime, timezone
 from typing import Any, Dict
 
 import numpy as np
 import pandas as pd
+import requests
 import yfinance as yf
 
 logger = logging.getLogger(__name__)
+
+STOOQ_DAILY_URL = "https://stooq.com/q/d/l/"
 
 
 class StockPredictor:
     """Historical-return baseline and Monte Carlo risk simulator.
 
     Outputs are statistical scenarios, not guaranteed price predictions.
+    Yahoo Finance is the primary source; Stooq is a secondary fallback for
+    symbols with Stooq coverage (for example, US tickers such as AAPL).
     """
 
     def __init__(self, mlflow_client):
         self.mlflow_client = mlflow_client
 
+    @staticmethod
+    def _stooq_symbol(symbol: str) -> str:
+        normalized = symbol.strip().lower()
+        # Stooq uses the .us suffix for US-listed symbols. Do not guess
+        # mappings for other exchanges; unsupported symbols fail explicitly.
+        if "." not in normalized:
+            return f"{normalized}.us"
+        if normalized.endswith(".ns"):
+            raise ValueError(
+                "Stooq fallback is not configured for NSE symbols; "
+                "Yahoo Finance data is currently unavailable."
+            )
+        return normalized
+
+    @staticmethod
+    def _download_stooq_history(symbol: str) -> pd.DataFrame:
+        stooq_symbol = StockPredictor._stooq_symbol(symbol)
+        response = requests.get(
+            STOOQ_DAILY_URL,
+            params={"s": stooq_symbol, "i": "d"},
+            timeout=(5, 20),
+            headers={"User-Agent": "ChanakyaPulse/1.0 market-data-client"},
+        )
+        response.raise_for_status()
+        if not response.text.strip():
+            return pd.DataFrame()
+
+        frame = pd.read_csv(io.StringIO(response.text))
+        if frame.empty or not {"Date", "Close"}.issubset(frame.columns):
+            return pd.DataFrame()
+
+        frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
+        frame["Close"] = pd.to_numeric(frame["Close"], errors="coerce")
+        frame = frame.dropna(subset=["Date", "Close"])
+        frame = frame.set_index("Date").sort_index()
+        frame.attrs["data_source"] = "stooq"
+        return frame
+
     async def get_historical_data(self, symbol: str, period: str = "2y") -> pd.DataFrame:
         normalized = symbol.strip().upper()
         if not normalized:
             raise ValueError("A valid stock symbol is required")
+
         loop = asyncio.get_running_loop()
-        stock = await loop.run_in_executor(None, yf.Ticker, normalized)
-        history = await loop.run_in_executor(None, lambda: stock.history(period=period))
+        try:
+            stock = await loop.run_in_executor(None, yf.Ticker, normalized)
+            history = await loop.run_in_executor(
+                None, lambda: stock.history(period=period, auto_adjust=False)
+            )
+            if history is not None and not history.empty and "Close" in history:
+                history.attrs["data_source"] = "yahoo_finance"
+                return history
+            logger.warning("Yahoo Finance returned no history for %s; trying Stooq", normalized)
+        except Exception as exc:
+            logger.warning(
+                "Yahoo Finance history failed for %s (%s); trying Stooq",
+                normalized,
+                type(exc).__name__,
+            )
+
+        try:
+            history = await loop.run_in_executor(
+                None, self._download_stooq_history, normalized
+            )
+        except Exception as exc:
+            logger.exception("Stooq fallback failed for %s", normalized)
+            raise ValueError(
+                f"Historical data unavailable for {normalized}: "
+                f"Yahoo Finance returned no usable data and Stooq fallback failed "
+                f"({type(exc).__name__})."
+            ) from exc
+
         if history is None or history.empty or "Close" not in history:
-            raise ValueError(f"No historical price data found for {normalized}")
+            raise ValueError(
+                f"No historical price data found for {normalized} from Yahoo Finance "
+                "or the configured Stooq fallback."
+            )
+
+        # Keep the requested lookback window when Stooq returns its full history.
+        years = 5 if period == "5y" else 2
+        cutoff = pd.Timestamp.now(tz=None).normalize() - pd.DateOffset(years=years)
+        history = history.loc[history.index >= cutoff]
+        if history.empty:
+            raise ValueError(
+                f"Stooq returned no usable prices within the requested {period} "
+                f"lookback for {normalized}."
+            )
+        history.attrs["data_source"] = "stooq"
         return history
 
     @staticmethod
@@ -75,6 +160,7 @@ class StockPredictor:
             "trend": "bullish" if drift > 0 else "bearish" if drift < 0 else "neutral",
             "forecast_date": datetime.now(timezone.utc).isoformat(),
             "model": "historical_log_return_monte_carlo_baseline",
+            "data_source": history.attrs.get("data_source", "unknown"),
             "disclaimer": "Scenario analysis only; not investment advice or a guaranteed forecast.",
         }
         self.mlflow_client.log_metric("forecast_daily_volatility", volatility)
@@ -137,6 +223,7 @@ class StockPredictor:
             },
             "simulation_date": datetime.now(timezone.utc).isoformat(),
             "model": "historical_log_return_monte_carlo",
+            "data_source": history.attrs.get("data_source", "unknown"),
             "disclaimer": "Simulated scenarios based on historical returns; not a prediction or investment recommendation.",
         }
         self.mlflow_client.log_metric("mc_expected_return", result["expected_return"])
