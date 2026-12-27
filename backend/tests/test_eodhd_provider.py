@@ -1,7 +1,7 @@
 import pytest
 import requests
 
-from services.market_data.eodhd_provider import EODHDError, EODHDProvider
+from backend.services.market_data.eodhd_provider import EODHDError, EODHDProvider
 
 
 class FakeResponse:
