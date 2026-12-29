@@ -67,3 +67,31 @@ def test_sector_analysis_uses_ttl_cache(monkeypatch):
     assert second["cache"]["hit"] is True
     assert first_call_count == len(NSE_SECTOR_INDICES) + 1
     assert len(calls) == first_call_count
+
+
+def test_freshness_rejects_stale_history():
+    import pandas as pd
+    from datetime import datetime, timezone, timedelta
+
+    service = SectorMarketData(max_staleness_days=7)
+    old = datetime.now(timezone.utc) - timedelta(days=10)
+    frame = pd.DataFrame({"Close": [100.0]}, index=[old])
+    assert service._is_fresh(frame) is False
+
+
+def test_freshness_accepts_recent_history():
+    from datetime import datetime, timezone, timedelta
+
+    service = SectorMarketData(max_staleness_days=7)
+    recent = datetime.now(timezone.utc) - timedelta(days=1)
+    frame = pd.DataFrame({"Close": [100.0]}, index=[recent])
+    assert service._is_fresh(frame) is True
+
+
+def test_freshness_rejects_future_dated_history():
+    from datetime import datetime, timezone, timedelta
+
+    service = SectorMarketData(max_staleness_days=7)
+    future = datetime.now(timezone.utc) + timedelta(days=1)
+    frame = pd.DataFrame({"Close": [100.0]}, index=[future])
+    assert service._is_fresh(frame) is False
