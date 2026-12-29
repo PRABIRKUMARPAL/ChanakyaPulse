@@ -25,6 +25,7 @@ def market_history_quality(
     valid_price = np.isfinite(raw_close) & (raw_close > 0)
     valid = valid_index & valid_price
     valid_dates = index[valid]
+    ordered_dates = index[valid_index]
     if len(valid_dates) == 0:
         return {
             "available": False, "status": "invalid",
@@ -35,8 +36,9 @@ def market_history_quality(
         }
 
     valid_date_series = pd.Series(valid_dates)
-    duplicate_count = int(valid_date_series.duplicated(keep="last").sum())
-    sorted_ok = bool(valid_date_series.is_monotonic_increasing)
+    ordered_date_series = pd.Series(ordered_dates)
+    duplicate_count = int(ordered_date_series.duplicated(keep="last").sum())
+    sorted_ok = bool(ordered_date_series.is_monotonic_increasing)
     unique_dates = valid_date_series.drop_duplicates().sort_values()
     gaps = unique_dates.diff().dropna()
     # A gap above four calendar days usually means at least one missing weekday
