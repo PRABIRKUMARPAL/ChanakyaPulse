@@ -88,6 +88,13 @@ def analyze_sector_strength(
     strong = sum(item["trend"] == "strong" for item in results)
     weak = sum(item["trend"] == "weak" for item in results)
     total = len(results)
+    strong_fraction = strong / total
+    weak_fraction = weak / total
+    breadth_state = (
+        "broad_strength" if strong_fraction >= 0.60
+        else "broad_weakness" if weak_fraction >= 0.60
+        else "mixed"
+    )
     return {
         "available": True,
         "benchmark_return_20d": benchmark_return_20d,
@@ -97,7 +104,10 @@ def analyze_sector_strength(
             "sectors_analyzed": total,
             "strong_sectors": strong,
             "weak_sectors": weak,
-            "strong_sector_fraction": strong / total,
+            "strong_sector_fraction": strong_fraction,
+            "weak_sector_fraction": weak_fraction,
+            "state": breadth_state,
+            "interpretation": "descriptive_sector_participation_not_a_trade_signal",
         },
         "method": "20/60-session price returns and excess returns versus supplied benchmark",
         "limitations": [
