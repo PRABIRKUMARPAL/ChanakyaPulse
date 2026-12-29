@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from copy import deepcopy
 from typing import Any
 
 import pandas as pd
@@ -35,8 +37,13 @@ NSE_SECTOR_INDICES = {
 class SectorMarketData:
     """Fetch configured sector-index histories and calculate relative strength."""
 
-    def __init__(self, period: str = "2y"):
+    def __init__(self, period: str = "2y", cache_ttl_seconds: int = 900):
         self.period = period
+        self.cache_ttl_seconds = max(0, cache_ttl_seconds)
+        self._cached_at = 0.0
+        self._cached_result: dict[str, Any] | None = None
+        self._cache_lock = asyncio.Lock()
+        self._fetch_semaphore = asyncio.Semaphore(4)
 
     @staticmethod
     def _fetch_one(symbol: str, period: str) -> pd.DataFrame:
@@ -53,17 +60,29 @@ class SectorMarketData:
         result = result[~result.index.duplicated(keep="last")].sort_index()
         return result
 
+    async def _fetch_limited(self, loop, symbol: str) -> pd.DataFrame:
+        async with self._fetch_semaphore:
+            return await loop.run_in_executor(
+                None, self._fetch_one, symbol, self.period
+            )
+
     async def analyze(self) -> dict[str, Any]:
-        loop = asyncio.get_running_loop()
-        benchmark_task = loop.run_in_executor(
-            None, self._fetch_one, "^NSEI", self.period
-        )
-        names = list(NSE_SECTOR_INDICES.items())
-        sector_tasks = [
-            loop.run_in_executor(None, self._fetch_one, symbol, self.period)
-            for _, symbol in names
-        ]
-        fetched = await asyncio.gather(benchmark_task, *sector_tasks, return_exceptions=True)
+        async with self._cache_lock:
+            now = time.monotonic()
+            if self._cached_result is not None and now - self._cached_at < self.cache_ttl_seconds:
+                cached = deepcopy(self._cached_result)
+                cached["cache"] = {"hit": True, "ttl_seconds": self.cache_ttl_seconds}
+                return cached
+
+            loop = asyncio.get_running_loop()
+            benchmark_task = self._fetch_limited(loop, "^NSEI")
+            names = list(NSE_SECTOR_INDICES.items())
+            sector_tasks = [
+                self._fetch_limited(loop, symbol) for _, symbol in names
+            ]
+            fetched = await asyncio.gather(
+                benchmark_task, *sector_tasks, return_exceptions=True
+            )
         benchmark = fetched[0]
         if isinstance(benchmark, BaseException):
             logger.warning("NIFTY 50 benchmark retrieval failed: %s", benchmark)
@@ -85,4 +104,7 @@ class SectorMarketData:
         }
         result["sectors_unavailable"] = failed
         result["data_period"] = self.period
+        result["cache"] = {"hit": False, "ttl_seconds": self.cache_ttl_seconds}
+        self._cached_result = deepcopy(result)
+        self._cached_at = time.monotonic()
         return result
