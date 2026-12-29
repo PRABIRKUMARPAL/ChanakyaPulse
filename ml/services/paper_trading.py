@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -241,6 +242,8 @@ class PaperBroker:
             return self._execute_locked(intent, decision, client_order_id)
 
     def _execute_locked(self, intent: TradeIntent, decision: RiskDecision, client_order_id: str | None = None) -> dict:
+        if self.ledger and client_order_id is None:
+            client_order_id = str(uuid.uuid4())
         if client_order_id and self.ledger:
             existing = self.ledger.get_order(client_order_id)
             if existing is not None:
