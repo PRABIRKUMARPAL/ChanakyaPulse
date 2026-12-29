@@ -19,6 +19,7 @@ from services.sector_market_data import SectorMarketData
 from services.market_overview import MarketOverview
 from services.regime_validation import walk_forward_regime_report
 from services.regime_sensitivity import volatility_threshold_sensitivity
+from services.news_intelligence import NewsIntelligence
 from agents.research_agents import ChiefIntelligenceAgent
 
 load_dotenv()
@@ -33,6 +34,7 @@ mlflow_client = None
 research_pipeline = None
 sector_market_data = None
 market_overview = None
+news_intelligence = None
 chief_intelligence_agent = None
 
 
@@ -70,7 +72,7 @@ class ResearchRequest(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global correlation_finder, earnings_summarizer, sentiment_analyzer, stock_predictor, mlflow_client, research_pipeline, chief_intelligence_agent, sector_market_data, market_overview
+    global correlation_finder, earnings_summarizer, sentiment_analyzer, stock_predictor, mlflow_client, research_pipeline, chief_intelligence_agent, sector_market_data, market_overview, news_intelligence
     mlflow_client = MLflowClient()
     correlation_finder = CorrelationFinder(mlflow_client)
     earnings_summarizer = EarningsSummarizer(mlflow_client)
@@ -79,6 +81,7 @@ async def lifespan(app: FastAPI):
     research_pipeline = ResearchPipeline(stock_predictor, sentiment_analyzer, mlflow_client)
     sector_market_data = SectorMarketData()
     market_overview = MarketOverview(stock_predictor, sector_market_data)
+    news_intelligence = NewsIntelligence(sentiment_analyzer)
     chief_intelligence_agent = ChiefIntelligenceAgent()
     logger.info("ML service initialized; transformer weights load on first request.")
     yield
@@ -221,6 +224,19 @@ async def get_regime_validation():
     except Exception as exc:
         logger.exception("Market regime validation failed")
         raise HTTPException(status_code=502, detail="Market regime validation unavailable") from exc
+
+
+@app.get("/api/news/{symbol}")
+async def get_news_intelligence(symbol: str, limit: int = 20):
+    if limit < 1 or limit > 30:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 30")
+    try:
+        return await news_intelligence.analyze(symbol, limit=limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("News intelligence failed for %s", symbol)
+        raise HTTPException(status_code=502, detail="News intelligence unavailable") from exc
 
 
 @app.get("/api/market/sector-strength")
