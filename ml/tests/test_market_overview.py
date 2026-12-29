@@ -45,3 +45,20 @@ def test_market_overview_preserves_regime_when_sector_provider_fails():
     assert result["available"] is False
     assert result["market_regime"]["available"] is True
     assert result["sector_rotation"]["available"] is False
+
+
+class WeakBreadthSectors:
+    async def analyze(self):
+        return {
+            "available": True,
+            "sectors": [{"sector": "NIFTY BANK", "rank": 1}],
+            "breadth": {"sectors_analyzed": 10, "state": "broad_weakness"},
+            "data_source": "test_provider",
+        }
+
+
+def test_market_overview_flags_bull_regime_with_weak_sector_breadth():
+    result = asyncio.run(MarketOverview(FakePredictor(), WeakBreadthSectors()).analyze())
+    assert result["market_regime"]["label"] == "bull"
+    assert result["market_alignment"]["state"] == "divergent"
+    assert result["market_alignment"]["interpretation"] == "context_only_not_a_trade_signal"
