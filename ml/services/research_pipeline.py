@@ -7,6 +7,8 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 
+from services.market_intelligence import classify_market
+
 logger = logging.getLogger(__name__)
 
 
@@ -114,12 +116,8 @@ class ResearchPipeline:
         else:
             direction = "mixed"
 
-        if benchmark["ema20"] > benchmark["ema50"] and benchmark["return_60d"] > 0:
-            regime = "bull"
-        elif benchmark["ema20"] < benchmark["ema50"] and benchmark["return_60d"] < 0:
-            regime = "bear"
-        else:
-            regime = "sideways"
+        market_intelligence = classify_market(benchmark_history)
+        regime = market_intelligence["label"]
 
         headlines = await self._fetch_news(symbol)
         sentiment_result = {
@@ -189,7 +187,7 @@ class ResearchPipeline:
             "symbol": symbol,
             "as_of": datetime.now(timezone.utc).isoformat(),
             "market_data": {"source": stock_history.attrs.get("data_source", "unknown"), "observations": metrics["observations"], "last_close": metrics["last_close"]},
-            "market_regime": {"benchmark": benchmark_symbol, "label": regime, "benchmark_return_60d": benchmark["return_60d"]},
+            "market_regime": {"benchmark": benchmark_symbol, **market_intelligence, "benchmark_return_60d": benchmark["return_60d"]},
             "direction": {"label": direction, "method": "EMA20/EMA50 trend plus 20-day momentum; rules-based, not trained"},
             "technical_evidence": metrics,
             "news_sentiment": sentiment_result,
