@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from services.paper_trading import (
     PaperBroker,
+    Position,
     PaperAccount,
     RiskLimits,
     RiskManager,
@@ -261,9 +262,7 @@ def test_trading_day_store_is_idempotent(tmp_path):
 def test_risk_blocks_trade_when_unrealized_daily_equity_loss_exceeds_limit():
     broker = PaperBroker("500")
     broker.account.cash = Decimal("400.00")
-    broker.account.positions["TEST"] = __import__(
-        "services.paper_trading", fromlist=["Position"]
-    ).Position(quantity=1, average_price=Decimal("100.00"))
+    broker.account.positions["TEST"] = Position(quantity=1, average_price=Decimal("100.00"))
     broker.account.trading_date = datetime.now(timezone.utc).date().isoformat()
     broker.account.day_opening_equity = Decimal("500.00")
 
