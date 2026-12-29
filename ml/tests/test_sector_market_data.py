@@ -37,3 +37,33 @@ def test_sector_fetch_returns_empty_when_provider_has_no_data(monkeypatch):
     )
     frame = SectorMarketData._fetch_one("^CNXIT", "2y")
     assert frame.empty
+
+
+def test_sector_analysis_uses_ttl_cache(monkeypatch):
+    import asyncio
+    import numpy as np
+
+    calls = []
+
+    def fake_fetch(symbol, period):
+        calls.append(symbol)
+        prices = 100 * np.cumprod(np.full(100, 1.001))
+        return pd.DataFrame(
+            {"Close": prices},
+            index=pd.date_range("2026-01-01", periods=100, freq="B"),
+        )
+
+    monkeypatch.setattr(SectorMarketData, "_fetch_one", staticmethod(fake_fetch))
+
+    async def run():
+        service = SectorMarketData(cache_ttl_seconds=900)
+        first = await service.analyze()
+        first_call_count = len(calls)
+        second = await service.analyze()
+        return first, second, first_call_count
+
+    first, second, first_call_count = asyncio.run(run())
+    assert first["cache"]["hit"] is False
+    assert second["cache"]["hit"] is True
+    assert first_call_count == len(NSE_SECTOR_INDICES) + 1
+    assert len(calls) == first_call_count
