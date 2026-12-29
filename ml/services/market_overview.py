@@ -44,11 +44,27 @@ class MarketOverview:
             sectors = sectors_result
 
         ready = bool(market.get("available") and sectors.get("available"))
+        regime_label = market.get("label", "unknown")
+        breadth_state = (sectors.get("breadth") or {}).get("state", "unknown")
+        if regime_label in {"bull", "bear"} and breadth_state in {"broad_strength", "broad_weakness"}:
+            market_alignment = (
+                "aligned" if (regime_label == "bull" and breadth_state == "broad_strength")
+                or (regime_label == "bear" and breadth_state == "broad_weakness")
+                else "divergent"
+            )
+        else:
+            market_alignment = "mixed_or_unavailable"
         return {
             "available": ready,
             "as_of": datetime.now(timezone.utc).isoformat(),
             "market_regime": market,
             "sector_rotation": sectors,
+            "market_alignment": {
+                "state": market_alignment,
+                "regime": regime_label,
+                "sector_breadth": breadth_state,
+                "interpretation": "context_only_not_a_trade_signal",
+            },
             "data_sources": {
                 "benchmark": benchmark_source,
                 "sectors": sectors.get("data_source", "unknown"),
