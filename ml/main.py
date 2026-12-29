@@ -20,6 +20,7 @@ from services.market_overview import MarketOverview
 from services.regime_validation import walk_forward_regime_report
 from services.regime_sensitivity import volatility_threshold_sensitivity
 from services.news_intelligence import NewsIntelligence
+from services.market_data_quality import market_history_quality
 from agents.research_agents import ChiefIntelligenceAgent
 
 load_dotenv()
@@ -220,6 +221,7 @@ async def get_regime_validation():
                 history, thresholds=(0.25, 0.30, 0.35, 0.40, 0.45),
                 min_history=120, step=5, baseline_threshold=0.35
             ),
+            "market_data_quality": market_history_quality(history, max_staleness_days=7),
         }
     except Exception as exc:
         logger.exception("Market regime validation failed")
