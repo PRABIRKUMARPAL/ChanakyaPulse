@@ -15,8 +15,10 @@ import pandas as pd
 MIN_OBSERVATIONS = 61
 
 
-def classify_market(frame: pd.DataFrame) -> dict[str, Any]:
+def classify_market(frame: pd.DataFrame, volatility_threshold: float = 0.35) -> dict[str, Any]:
     """Classify a benchmark/index series as bull, bear, sideways or volatile."""
+    if not np.isfinite(volatility_threshold) or not 0.05 <= volatility_threshold <= 1.0:
+        raise ValueError("volatility_threshold must be between 0.05 and 1.0")
     if frame is None or frame.empty or "Close" not in frame.columns:
         return _unavailable("missing_close_history")
 
@@ -38,7 +40,7 @@ def classify_market(frame: pd.DataFrame) -> dict[str, Any]:
 
     trend_up = float(ema20.iloc[-1]) > float(ema50.iloc[-1])
     trend_down = float(ema20.iloc[-1]) < float(ema50.iloc[-1])
-    high_volatility = annualized_volatility >= 0.35
+    high_volatility = annualized_volatility >= volatility_threshold
 
     if high_volatility:
         regime = "volatile"
@@ -78,6 +80,7 @@ def classify_market(frame: pd.DataFrame) -> dict[str, Any]:
             "observations": int(len(close)),
         },
         "method": "EMA20/EMA50, 20/60-day returns and 60-day annualized realized volatility",
+        "volatility_threshold": float(volatility_threshold),
     }
 
 
