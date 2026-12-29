@@ -187,3 +187,28 @@ def test_correlation_cache_expires_and_returns_copies():
         ticker.return_value.history.return_value = pd.DataFrame({"Close": [110.0]}, index=[dates[-1]])
         refreshed = asyncio.run(finder.get_stock_data("TEST", "1y"))
     assert refreshed.iloc[0] == 110.0
+
+
+
+def test_market_history_normalizes_yahoo_multiindex_and_removes_invalid_rows():
+    raw = pd.DataFrame(
+        {("Close", "AAPL"): [100.0, float("inf"), -1.0, 103.0]},
+        index=["2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05"],
+    )
+    result = StockPredictor._normalize_history(raw, "AAPL", "yahoo_finance")
+
+    assert list(result["Close"]) == [100.0, 103.0]
+    assert result.index.is_monotonic_increasing
+    assert result.attrs["data_source"] == "yahoo_finance"
+
+
+def test_market_history_keeps_latest_duplicate_date_and_drops_bad_dates():
+    raw = pd.DataFrame(
+        {"Close": ["100", "101", "bad", "102"]},
+        index=["2026-01-02", "2026-01-02", "not-a-date", "2026-01-05"],
+    )
+    result = StockPredictor._normalize_history(raw, "TEST", "test_provider")
+
+    assert list(result["Close"]) == [101.0, 102.0]
+    assert result.index.is_unique
+    assert result.index.is_monotonic_increasing
