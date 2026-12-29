@@ -36,16 +36,23 @@ def analyze_sector_strength(
             "breadth": None,
         }
 
-    benchmark_return_20d = float(benchmark.pct_change(20).iloc[-1])
-    benchmark_return_60d = float(benchmark.pct_change(60).iloc[-1])
     results: list[dict[str, Any]] = []
 
     for name, frame in (sector_histories or {}).items():
         close = _valid_close(frame)
         if close is None:
             continue
-        ret20 = float(close.pct_change(20).iloc[-1])
-        ret60 = float(close.pct_change(60).iloc[-1])
+        aligned = pd.concat(
+            [benchmark.rename("benchmark"), close.rename("sector")],
+            axis=1,
+            join="inner",
+        ).dropna()
+        if len(aligned) < 61:
+            continue
+        benchmark_return_20d = float(aligned["benchmark"].pct_change(20).iloc[-1])
+        benchmark_return_60d = float(aligned["benchmark"].pct_change(60).iloc[-1])
+        ret20 = float(aligned["sector"].pct_change(20).iloc[-1])
+        ret60 = float(aligned["sector"].pct_change(60).iloc[-1])
         relative20 = ret20 - benchmark_return_20d
         relative60 = ret60 - benchmark_return_60d
         if not all(np.isfinite(x) for x in (ret20, ret60, relative20, relative60)):
