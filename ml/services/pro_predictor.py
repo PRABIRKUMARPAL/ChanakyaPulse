@@ -38,11 +38,11 @@ class StockPredictor:
         # NSE history endpoints have used slightly different column labels.
         normalized = {str(column).strip().lower().replace("_", " "): column for column in frame.columns}
         date_column = next(
-            (normalized[key] for key in ("date", "timestamp", "historicaldate", "historical date") if key in normalized),
+            (normalized[key] for key in ("date", "date1", "date 1", "timestamp", "indexdate", "index date", "historicaldate", "historical date") if key in normalized),
             None,
         )
         close_column = next(
-            (normalized[key] for key in ("close", "close price", "closing price", "index close") if key in normalized),
+            (normalized[key] for key in ("close", "close price", "closeprice", "closing", "closing price", "index close", "indexclose") if key in normalized),
             None,
         )
         if date_column is None or close_column is None:
