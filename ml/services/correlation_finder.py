@@ -2,9 +2,7 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 from typing import Dict, List, Any
-import asyncio
-import aiohttp
-from datetime import datetime
+import asynciofrom datetime import datetime
 import time
 import logging
 
