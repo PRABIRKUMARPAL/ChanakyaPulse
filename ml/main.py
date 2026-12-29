@@ -16,6 +16,7 @@ from services.news_sentiment import NewsSentimentAnalyzer
 from services.pro_predictor import StockPredictor
 from services.research_pipeline import ResearchPipeline
 from services.sector_market_data import SectorMarketData
+from services.market_overview import MarketOverview
 from agents.research_agents import ChiefIntelligenceAgent
 
 load_dotenv()
@@ -29,6 +30,7 @@ stock_predictor = None
 mlflow_client = None
 research_pipeline = None
 sector_market_data = None
+market_overview = None
 chief_intelligence_agent = None
 
 
@@ -66,7 +68,7 @@ class ResearchRequest(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global correlation_finder, earnings_summarizer, sentiment_analyzer, stock_predictor, mlflow_client, research_pipeline, chief_intelligence_agent, sector_market_data
+    global correlation_finder, earnings_summarizer, sentiment_analyzer, stock_predictor, mlflow_client, research_pipeline, chief_intelligence_agent, sector_market_data, market_overview
     mlflow_client = MLflowClient()
     correlation_finder = CorrelationFinder(mlflow_client)
     earnings_summarizer = EarningsSummarizer(mlflow_client)
@@ -74,6 +76,7 @@ async def lifespan(app: FastAPI):
     stock_predictor = StockPredictor(mlflow_client)
     research_pipeline = ResearchPipeline(stock_predictor, sentiment_analyzer, mlflow_client)
     sector_market_data = SectorMarketData()
+    market_overview = MarketOverview(stock_predictor, sector_market_data)
     chief_intelligence_agent = ChiefIntelligenceAgent()
     logger.info("ML service initialized; transformer weights load on first request.")
     yield
@@ -189,6 +192,15 @@ async def monte_carlo_simulation(request: MonteCarloRequest):
     except Exception as exc:
         logger.exception("Monte Carlo simulation failed")
         raise HTTPException(status_code=502, detail="Monte Carlo simulation unavailable") from exc
+
+
+@app.get("/api/market/overview")
+async def get_market_overview():
+    try:
+        return await market_overview.analyze()
+    except Exception as exc:
+        logger.exception("Market overview failed")
+        raise HTTPException(status_code=502, detail="Market overview unavailable") from exc
 
 
 @app.get("/api/market/sector-strength")
