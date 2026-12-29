@@ -50,9 +50,25 @@ class SectorMarketData:
     @staticmethod
     def _fetch_one(symbol: str, period: str) -> pd.DataFrame:
         frame = yf.Ticker(symbol).history(period=period, auto_adjust=False)
-        if frame is None or frame.empty or "Close" not in frame.columns:
+        if frame is None or frame.empty:
             return pd.DataFrame()
         result = frame.copy()
+        if isinstance(result.columns, pd.MultiIndex):
+            close_columns = [
+                column for column in result.columns
+                if any(str(part).casefold() == "close" for part in column)
+            ]
+            if not close_columns:
+                return pd.DataFrame()
+            result = result.loc[:, close_columns]
+            if isinstance(result.columns, pd.MultiIndex):
+                result.columns = [
+                    next(str(part) for part in column if str(part).casefold() == "close")
+                    for column in result.columns
+                ]
+            result = result.loc[:, ~result.columns.duplicated()]
+        if "Close" not in result.columns:
+            return pd.DataFrame()
         result.index = pd.to_datetime(result.index, errors="coerce", utc=True).tz_convert(None)
         result = result[~result.index.isna()]
         result["Close"] = pd.to_numeric(result["Close"], errors="coerce")
