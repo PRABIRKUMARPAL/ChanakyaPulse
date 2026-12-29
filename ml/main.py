@@ -17,6 +17,7 @@ from services.pro_predictor import StockPredictor
 from services.research_pipeline import ResearchPipeline
 from services.sector_market_data import SectorMarketData
 from services.market_overview import MarketOverview
+from services.regime_validation import walk_forward_regime_report
 from agents.research_agents import ChiefIntelligenceAgent
 
 load_dotenv()
@@ -201,6 +202,16 @@ async def get_market_overview():
     except Exception as exc:
         logger.exception("Market overview failed")
         raise HTTPException(status_code=502, detail="Market overview unavailable") from exc
+
+
+@app.get("/api/market/regime-validation")
+async def get_regime_validation():
+    try:
+        history = await stock_predictor.get_historical_data("^NSEI", "2y")
+        return walk_forward_regime_report(history, min_history=120, step=5, horizons=(5, 20))
+    except Exception as exc:
+        logger.exception("Market regime validation failed")
+        raise HTTPException(status_code=502, detail="Market regime validation unavailable") from exc
 
 
 @app.get("/api/market/sector-strength")
