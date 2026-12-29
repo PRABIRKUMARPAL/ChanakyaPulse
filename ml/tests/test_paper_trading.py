@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from services.paper_trading import (
     PaperBroker,
+    PaperAccount,
     RiskLimits,
     RiskManager,
     Side,
