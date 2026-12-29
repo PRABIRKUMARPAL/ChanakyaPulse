@@ -88,10 +88,19 @@ class NewsIntelligence:
             "analyst_rating": ("upgrade", "downgrade", "price target", "rating"),
         }
         matched = [name for name, terms in categories.items() if any(term in f" {text} " for term in terms)]
+        high_attention = {"earnings", "guidance", "merger_acquisition", "regulatory", "legal"}
+        medium_attention = {"leadership", "corporate_action", "product_business", "analyst_rating"}
+        if high_attention.intersection(matched):
+            attention = "high"
+        elif medium_attention.intersection(matched):
+            attention = "medium"
+        else:
+            attention = "low"
         return {
             "categories": matched or ["general"],
             "potential_event": bool(matched),
-            "impact_assessment": "requires_source_and_fundamental_verification",
+            "attention_level": attention,
+            "impact_assessment": "headline_triage_only_requires_source_and_fundamental_verification",
         }
 
     @staticmethod
