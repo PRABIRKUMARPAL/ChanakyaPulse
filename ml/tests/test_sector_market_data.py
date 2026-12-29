@@ -123,3 +123,21 @@ def test_concurrent_sector_requests_share_one_cache_refresh(monkeypatch):
     assert sum(not item["cache"]["hit"] for item in results) == 1
     assert sum(item["cache"]["hit"] for item in results) == 2
     assert len(calls) == len(NSE_SECTOR_INDICES) + 1
+
+
+def test_sector_analysis_reports_per_index_data_quality(monkeypatch):
+    import asyncio
+    import numpy as np
+
+    def fake_fetch(symbol, period):
+        prices = 100 * np.cumprod(np.full(100, 1.001))
+        dates = pd.bdate_range(end=pd.Timestamp.now().normalize(), periods=100)
+        return pd.DataFrame({"Close": prices}, index=dates)
+
+    monkeypatch.setattr(SectorMarketData, "_fetch_one", staticmethod(fake_fetch))
+    result = asyncio.run(SectorMarketData().analyze())
+    assert result["benchmark_fresh"] is True
+    assert len(result["data_quality"]) == len(NSE_SECTOR_INDICES)
+    assert all(item["status"] == "fresh" for item in result["data_quality"])
+    assert all(item["last_observation"] for item in result["data_quality"])
+    assert all(item["age_days"] is not None for item in result["data_quality"])
