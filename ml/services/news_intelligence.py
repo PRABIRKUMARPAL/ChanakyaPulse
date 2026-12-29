@@ -68,9 +68,31 @@ class NewsIntelligence:
                 "url": url if isinstance(url, str) else None,
                 "published_at": published_at,
                 "published_timestamp": published_ts,
+                "event": cls._classify_event(title),
             })
         normalized.sort(key=lambda x: x["published_timestamp"] or 0, reverse=True)
         return normalized
+
+    @staticmethod
+    def _classify_event(title: str) -> dict[str, Any]:
+        text = title.casefold()
+        categories = {
+            "earnings": ("earnings", "results", "revenue", "profit", "quarterly"),
+            "guidance": ("guidance", "outlook", "forecast", "expects", "raises its outlook"),
+            "merger_acquisition": ("merger", "acquisition", "acquires", "buyout", "stake purchase"),
+            "regulatory": (" sebi ", "regulator", "regulatory", "approval", "ban", "investigation"),
+            "legal": ("lawsuit", "court", "litigation", "fraud", "penalty"),
+            "leadership": ("ceo", "resigns", "appointed", "chairman", "managing director"),
+            "corporate_action": ("dividend", "buyback", "bonus issue", "stock split"),
+            "product_business": ("launches", "product launch", "contract win", "order win", "partnership"),
+            "analyst_rating": ("upgrade", "downgrade", "price target", "rating"),
+        }
+        matched = [name for name, terms in categories.items() if any(term in f" {text} " for term in terms)]
+        return {
+            "categories": matched or ["general"],
+            "potential_event": bool(matched),
+            "impact_assessment": "requires_source_and_fundamental_verification",
+        }
 
     @staticmethod
     def _fetch(symbol: str, limit: int) -> list[dict[str, Any]]:
