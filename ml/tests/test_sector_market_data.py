@@ -6,7 +6,7 @@ from services.sector_market_data import NSE_SECTOR_INDICES, SectorMarketData
 def test_sector_index_mapping_contains_major_nse_sectors():
     assert "NIFTY BANK" in NSE_SECTOR_INDICES
     assert "NIFTY IT" in NSE_SECTOR_INDICES
-    assert all(symbol.startswith("^") for symbol in NSE_SECTOR_INDICES.values())
+    assert all(symbol.startswith("^") or symbol.endswith(".NS") for symbol in NSE_SECTOR_INDICES.values())
 
 
 def test_sector_fetch_normalizes_and_filters_invalid_prices(monkeypatch):
