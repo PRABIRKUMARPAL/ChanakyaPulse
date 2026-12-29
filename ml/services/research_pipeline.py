@@ -8,6 +8,7 @@ import pandas as pd
 import yfinance as yf
 
 from services.market_intelligence import classify_market
+from services.market_data_quality import market_history_quality
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,20 @@ class ResearchPipeline:
         if len(data) < 60:
             raise ValueError(f"At least 60 valid daily prices are required for {symbol}")
         return data
+
+    @classmethod
+    def _validated_history(cls, frame: pd.DataFrame, symbol: str) -> tuple[pd.DataFrame, dict[str, Any]]:
+        """Normalize history, then reject it unless the usable series is fresh and clean."""
+        raw_quality = market_history_quality(frame, max_staleness_days=7)
+        cleaned = cls._clean_history(frame, symbol)
+        quality = market_history_quality(cleaned, max_staleness_days=7)
+        if not quality.get("available") or not quality.get("fresh") or quality.get("status") != "clean":
+            raise ValueError(f"Market data quality gate rejected {symbol}: {quality.get('reason', quality.get('status', 'unknown'))}")
+        return cleaned, {
+            "raw": raw_quality,
+            "validated": quality,
+            "normalization_applied": raw_quality.get("status") != "clean",
+        }
 
     @staticmethod
     def _indicators(frame: pd.DataFrame) -> dict[str, float]:
@@ -97,13 +112,13 @@ class ResearchPipeline:
         if not symbol or len(symbol) > 20:
             raise ValueError("A valid ticker symbol is required")
 
-        stock_history = self._clean_history(
+        stock_history, stock_quality = self._validated_history(
             await self.predictor.get_historical_data(symbol, "2y"), symbol
         )
         metrics = self._indicators(stock_history)
 
         benchmark_symbol = "^NSEI" if symbol.endswith(".NS") else "SPY"
-        benchmark_history = self._clean_history(
+        benchmark_history, benchmark_quality = self._validated_history(
             await self.predictor.get_historical_data(benchmark_symbol, "2y"),
             benchmark_symbol,
         )
@@ -187,6 +202,7 @@ class ResearchPipeline:
             "symbol": symbol,
             "as_of": datetime.now(timezone.utc).isoformat(),
             "market_data": {"source": stock_history.attrs.get("data_source", "unknown"), "observations": metrics["observations"], "last_close": metrics["last_close"]},
+            "data_quality": {"stock": stock_quality, "benchmark": benchmark_quality, "gate": "passed"},
             "market_regime": {"benchmark": benchmark_symbol, **market_intelligence, "benchmark_return_60d": benchmark["return_60d"]},
             "direction": {"label": direction, "method": "EMA20/EMA50 trend plus 20-day momentum; rules-based, not trained"},
             "technical_evidence": metrics,
