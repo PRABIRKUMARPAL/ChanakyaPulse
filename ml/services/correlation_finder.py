@@ -4,7 +4,8 @@ import yfinance as yf
 from typing import Dict, List, Any
 import asyncio
 import aiohttp
-from datetime import datetime, timedelta
+from datetime import datetime
+import time
 import logging
 
 logger = logging.getLogger(__name__)
@@ -13,14 +14,17 @@ class CorrelationFinder:
     def __init__(self, mlflow_client):
         self.mlflow_client = mlflow_client
         self.cache = {}
-        
+        self.cache_ttl_seconds = 300
+
+    
     async def get_stock_data(self, symbol: str, period: str = "1y") -> pd.Series:
         """Fetch stock price data asynchronously"""
         try:
             cache_key = f"{symbol}_{period}"
-            if cache_key in self.cache:
-                return self.cache[cache_key]
-                
+            cached = self.cache.get(cache_key)
+            if cached and time.monotonic() - cached["cached_at"] < self.cache_ttl_seconds:
+                return cached["data"].copy()
+            
             # Run yfinance in thread pool since it's synchronous
             loop = asyncio.get_event_loop()
             stock = await loop.run_in_executor(None, yf.Ticker, symbol)
@@ -29,7 +33,10 @@ class CorrelationFinder:
                 lambda: stock.history(period=period)['Close']
             )
             
-            self.cache[cache_key] = hist
+            if hist is None or hist.empty:
+                raise ValueError(f"No closing-price history available for {symbol}")
+            hist = pd.to_numeric(hist, errors="coerce").dropna()
+            self.cache[cache_key] = {"data": hist.copy(), "cached_at": time.monotonic()}
             return hist
             
         except Exception as e:
@@ -52,9 +59,13 @@ class CorrelationFinder:
             if len(valid_data) < 2:
                 return {"error": "Insufficient valid data for correlation analysis"}
             
-            # Calculate correlations
-            df = pd.DataFrame(valid_data)
-            correlation_matrix = df.corr()
+            # Correlate daily percentage returns, not non-stationary price levels.
+            prices = pd.DataFrame(valid_data).sort_index()
+            returns = prices.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan)
+            returns = returns.dropna(how="any")
+            if len(returns) < 30:
+                return {"error": "At least 30 aligned daily return observations are required for correlation analysis"}
+            correlation_matrix = returns.corr(method="pearson").fillna(0.0)
             
             # Find highly correlated pairs
             highly_correlated = []
@@ -80,6 +91,8 @@ class CorrelationFinder:
                     reverse=True
                 )[:10],  # Top 10
                 "period": period,
+                "method": "Pearson correlation of aligned daily percentage returns",
+                "observations": int(len(returns)),
                 "timestamp": datetime.now().isoformat()
             }
             
