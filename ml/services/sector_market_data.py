@@ -96,38 +96,38 @@ class SectorMarketData:
             fetched = await asyncio.gather(
                 benchmark_task, *sector_tasks, return_exceptions=True
             )
-        benchmark = fetched[0]
-        if isinstance(benchmark, BaseException):
-            logger.warning("NIFTY 50 benchmark retrieval failed: %s", benchmark)
-            benchmark = pd.DataFrame()
-        benchmark_fresh = self._is_fresh(benchmark)
-        if not benchmark_fresh:
-            benchmark = pd.DataFrame()
+            benchmark = fetched[0]
+            if isinstance(benchmark, BaseException):
+                logger.warning("NIFTY 50 benchmark retrieval failed: %s", benchmark)
+                benchmark = pd.DataFrame()
+            benchmark_fresh = self._is_fresh(benchmark)
+            if not benchmark_fresh:
+                benchmark = pd.DataFrame()
 
-        histories: dict[str, pd.DataFrame] = {}
-        failed: list[str] = []
-        stale: list[str] = []
-        for (name, _), frame in zip(names, fetched[1:]):
-            if isinstance(frame, BaseException) or frame is None or frame.empty:
-                failed.append(name)
-                continue
-            if not self._is_fresh(frame):
-                stale.append(name)
-                continue
-            histories[name] = frame
+            histories: dict[str, pd.DataFrame] = {}
+            failed: list[str] = []
+            stale: list[str] = []
+            for (name, _), frame in zip(names, fetched[1:]):
+                if isinstance(frame, BaseException) or frame is None or frame.empty:
+                    failed.append(name)
+                    continue
+                if not self._is_fresh(frame):
+                    stale.append(name)
+                    continue
+                histories[name] = frame
 
-        result = analyze_sector_strength(histories, benchmark)
-        result["data_source"] = "Yahoo Finance via yfinance"
-        result["benchmark_symbol"] = "^NSEI"
-        result["sector_symbols"] = {
-            name: symbol for name, symbol in names if name in histories
-        }
-        result["sectors_unavailable"] = failed
-        result["sectors_stale"] = stale
-        result["benchmark_fresh"] = benchmark_fresh
-        result["max_staleness_days"] = self.max_staleness_days
-        result["data_period"] = self.period
-        result["cache"] = {"hit": False, "ttl_seconds": self.cache_ttl_seconds}
-        self._cached_result = deepcopy(result)
-        self._cached_at = time.monotonic()
-        return result
+            result = analyze_sector_strength(histories, benchmark)
+            result["data_source"] = "Yahoo Finance via yfinance"
+            result["benchmark_symbol"] = "^NSEI"
+            result["sector_symbols"] = {
+                name: symbol for name, symbol in names if name in histories
+            }
+            result["sectors_unavailable"] = failed
+            result["sectors_stale"] = stale
+            result["benchmark_fresh"] = benchmark_fresh
+            result["max_staleness_days"] = self.max_staleness_days
+            result["data_period"] = self.period
+            result["cache"] = {"hit": False, "ttl_seconds": self.cache_ttl_seconds}
+            self._cached_result = deepcopy(result)
+            self._cached_at = time.monotonic()
+            return result
