@@ -160,8 +160,8 @@ def test_paper_sell_deducts_fees_from_realized_pnl(tmp_path):
     sell = intent(side=Side.SELL, price="110")
     result = broker.execute(sell, risk.evaluate(sell, broker.account))
     assert result["fees"] == "1.10"
-    assert broker.account.cash == Decimal("508.90")
-    assert broker.account.realized_pnl_today == Decimal("8.90")
+    assert broker.account.cash == Decimal("507.90")
+    assert broker.account.realized_pnl_today == Decimal("7.90")
 
 
 def test_paper_broker_rejects_invalid_cost_assumptions():
