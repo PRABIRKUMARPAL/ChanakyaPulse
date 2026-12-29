@@ -291,6 +291,9 @@ class PaperBroker:
                 self.ledger.record_order(client_order_id, record)
             return record
 
+        if decision.approved is not True:
+            return {"status": "rejected", "symbol": intent.symbol, "side": intent.side.value,
+                    "quantity": intent.quantity, "reasons": ["A valid approved risk decision is required"]}
         slip = self.slippage_bps / Decimal("10000")
         direction = Decimal("1") + slip if intent.side == Side.BUY else Decimal("1") - slip
         fill_price = money(intent.reference_price * direction)
