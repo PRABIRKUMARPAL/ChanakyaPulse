@@ -207,3 +207,40 @@ def test_atomic_ledger_does_not_overwrite_account_for_duplicate_id(tmp_path):
     assert first["status"] == "filled_paper"
     assert after.cash == before.cash
     assert after.positions == before.positions
+
+
+def test_risk_daily_counters_reset_on_new_utc_date_and_survive_restart(tmp_path):
+    ledger = SQLitePaperLedger(tmp_path / "trading-day.sqlite3")
+    broker = PaperBroker("500", ledger=ledger)
+    broker.account.trading_date = "2026-12-29"
+    broker.account.orders_today = 3
+    broker.account.realized_pnl_today = Decimal("-10.00")
+    ledger.save_account(broker.account)
+
+    restarted = PaperBroker("500", ledger=SQLitePaperLedger(tmp_path / "trading-day.sqlite3"))
+    # Trigger the next session boundary through the next paper execution.
+    trade = intent(price="100")
+    result = restarted.execute(trade, RiskManager(limits()).evaluate(trade, restarted.account))
+    assert result["status"] == "filled_paper"
+    assert restarted.account.orders_today == 1
+    assert restarted.account.realized_pnl_today == Decimal("0.00")
+    assert restarted.account.trading_date
+
+
+def test_paper_broker_requires_risk_approval_even_when_called_directly():
+    broker = PaperBroker("500")
+    trade = intent(price="100")
+    result = broker.execute(trade, type("Decision", (), {"approved": "yes", "reasons": []})())
+    assert result["status"] == "rejected"
+    assert broker.account.cash == Decimal("500.00")
+    assert broker.account.positions == {}
+
+
+def test_trading_day_store_is_idempotent(tmp_path):
+    ledger = SQLitePaperLedger(tmp_path / "trading-day-store.sqlite3")
+    account = PaperAccount(cash=Decimal("500.00"))
+    first = ledger.ensure_trading_day(account, "2026-12-30")
+    second = ledger.ensure_trading_day(PaperAccount(cash=Decimal("400.00")), "2026-12-30")
+    assert first["created"] is True
+    assert second["created"] is False
+    assert second["opening_cash"] == "500.00"
