@@ -174,10 +174,6 @@ def test_correlation_cache_expires_and_returns_copies():
         "cached_at": time.monotonic(),
     }
 
-    async def unexpected_fetch(*args, **kwargs):
-        raise AssertionError("A fresh cache entry should avoid a provider request")
-
-    finder.get_stock_data.__class__  # Keep the instance method untouched for this cache test.
     # Exercise the cache path without depending on network access.
     import unittest.mock
     with unittest.mock.patch("services.correlation_finder.yf.Ticker", side_effect=AssertionError("unexpected fetch")):
