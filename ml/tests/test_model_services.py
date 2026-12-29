@@ -6,6 +6,7 @@ from unittest.mock import patch, Mock
 
 from services.news_sentiment import NewsSentimentAnalyzer
 from services.pro_predictor import StockPredictor
+from services.research_pipeline import ResearchPipeline
 
 
 class FakeMLflow:
@@ -120,3 +121,18 @@ def test_nse_index_history_normalizes_historical_date_and_index_close():
 
     assert list(result["Close"]) == [25900.00, 26000.00]
     assert result.attrs["data_source"] == "nse_jugaad_data"
+
+
+def test_research_rsi_is_neutral_for_flat_prices():
+    frame = pd.DataFrame({"Close": np.full(80, 100.0)}, index=pd.date_range("2026-01-01", periods=80))
+    assert ResearchPipeline._indicators(frame)["rsi14"] == pytest.approx(50.0)
+
+
+def test_research_rsi_reaches_100_for_only_gains():
+    frame = pd.DataFrame({"Close": np.arange(100.0, 180.0)}, index=pd.date_range("2026-01-01", periods=80))
+    assert ResearchPipeline._indicators(frame)["rsi14"] == pytest.approx(100.0)
+
+
+def test_research_rsi_reaches_zero_for_only_losses():
+    frame = pd.DataFrame({"Close": np.arange(180.0, 100.0, -1.0)}, index=pd.date_range("2026-01-01", periods=80))
+    assert ResearchPipeline._indicators(frame)["rsi14"] == pytest.approx(0.0)
