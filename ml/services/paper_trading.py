@@ -285,9 +285,11 @@ class PaperBroker:
             self.account.trading_date = today
             self.account.orders_today = 0
             self.account.realized_pnl_today = Decimal("0.00")
-            if self.ledger:
-                self.ledger.ensure_trading_day(self.account, today)
-                self.ledger.save_account(self.account)
+        if self.ledger:
+            # Idempotent: create the day's opening snapshot even when RiskManager
+            # already rolled the in-memory counters before this execution.
+            self.ledger.ensure_trading_day(self.account, today)
+            self.ledger.save_account(self.account)
         if self.ledger and client_order_id is None:
             client_order_id = str(uuid.uuid4())
         if client_order_id and self.ledger:
