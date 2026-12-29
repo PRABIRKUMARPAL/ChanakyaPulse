@@ -21,6 +21,7 @@ from services.regime_validation import walk_forward_regime_report
 from services.regime_sensitivity import volatility_threshold_sensitivity
 from services.news_intelligence import NewsIntelligence
 from services.market_data_quality import market_history_quality
+from services.fundamental_data import FundamentalDataService
 from agents.research_agents import ChiefIntelligenceAgent
 
 load_dotenv()
@@ -37,6 +38,7 @@ sector_market_data = None
 market_overview = None
 news_intelligence = None
 chief_intelligence_agent = None
+fundamental_data_service = None
 
 
 class CorrelationRequest(BaseModel):
@@ -73,7 +75,7 @@ class ResearchRequest(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global correlation_finder, earnings_summarizer, sentiment_analyzer, stock_predictor, mlflow_client, research_pipeline, chief_intelligence_agent, sector_market_data, market_overview, news_intelligence
+    global correlation_finder, earnings_summarizer, sentiment_analyzer, stock_predictor, mlflow_client, research_pipeline, chief_intelligence_agent, sector_market_data, market_overview, news_intelligence, fundamental_data_service
     mlflow_client = MLflowClient()
     correlation_finder = CorrelationFinder(mlflow_client)
     earnings_summarizer = EarningsSummarizer(mlflow_client)
@@ -84,6 +86,7 @@ async def lifespan(app: FastAPI):
     market_overview = MarketOverview(stock_predictor, sector_market_data)
     news_intelligence = NewsIntelligence(sentiment_analyzer)
     chief_intelligence_agent = ChiefIntelligenceAgent()
+    fundamental_data_service = FundamentalDataService()
     logger.info("ML service initialized; transformer weights load on first request.")
     yield
     logger.info("ML service stopped.")
@@ -264,11 +267,24 @@ async def research_stock(symbol: str, request: ResearchRequest):
 if __name__ == "__main__":
     uvicorn.run("main:app", host="0.0.0.0", port=int(os.getenv("PORT", "8001")), reload=settings.DEBUG)
 
+@app.get("/api/fundamentals/{symbol}")
+async def get_fundamentals(symbol: str):
+    """Return normalized provider fundamentals with explicit coverage metadata."""
+    try:
+        return await fundamental_data_service.fetch(symbol)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Fundamental data retrieval failed for %s", symbol)
+        raise HTTPException(status_code=502, detail="Fundamental data unavailable") from exc
+
+
 @app.post("/api/agents/research/{symbol}")
 async def agentic_research_stock(symbol: str, request: ResearchRequest):
-    """Run the core research pipeline, then coordinate all 14 specialist agents."""
+    """Run core research and enrich the specialist report with available fundamentals."""
     try:
         research = await research_pipeline.analyze(symbol, request.portfolio_symbols)
+        research["fundamentals"] = await fundamental_data_service.fetch(symbol)
         research["agentic_analysis"] = chief_intelligence_agent.analyze(research)
         return research
     except ValueError as exc:
