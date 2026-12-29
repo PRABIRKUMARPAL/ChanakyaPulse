@@ -49,3 +49,12 @@ def test_walk_forward_does_not_mutate_input_frame():
     original = frame.copy(deep=True)
     walk_forward_regime_report(frame, min_history=100, step=10)
     pd.testing.assert_frame_equal(frame, original)
+
+
+def test_walk_forward_reports_downside_and_range_statistics():
+    result = walk_forward_regime_report(_prices(), min_history=100, step=5)
+    for metrics in result["regime_metrics"].values():
+        stats = metrics["forward_5d"]
+        assert 0 <= stats["negative_fraction"] <= 1
+        assert stats["worst_return"] <= stats["best_return"]
+        assert stats["worst_return"] <= stats["mean_return"] <= stats["best_return"]
