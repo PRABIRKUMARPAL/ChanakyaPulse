@@ -211,21 +211,32 @@ def test_atomic_ledger_does_not_overwrite_account_for_duplicate_id(tmp_path):
 
 
 def test_risk_daily_counters_reset_on_new_utc_date_and_survive_restart(tmp_path):
+    from unittest.mock import patch
+
     ledger = SQLitePaperLedger(tmp_path / "trading-day.sqlite3")
     broker = PaperBroker("500", ledger=ledger)
-    broker.account.trading_date = (datetime.now(timezone.utc).date() - timedelta(days=1)).isoformat()
+    previous_day = (datetime.now(timezone.utc).date() - timedelta(days=1)).isoformat()
+    broker.account.trading_date = previous_day
     broker.account.orders_today = 3
     broker.account.realized_pnl_today = Decimal("-10.00")
     ledger.save_account(broker.account)
 
     restarted = PaperBroker("500", ledger=SQLitePaperLedger(tmp_path / "trading-day.sqlite3"))
-    # Trigger the next session boundary through the next paper execution.
-    trade = intent(price="100")
-    result = restarted.execute(trade, RiskManager(limits()).evaluate(trade, restarted.account))
+    fixed_now = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
+    trade = TradeIntent(
+        symbol="test", side=Side.BUY, quantity=1, reference_price=Decimal("100"),
+        rationale="Daily rollover test", market_data_timestamp=fixed_now,
+    )
+    with patch("services.paper_trading.datetime") as clock:
+        clock.now.return_value = fixed_now
+        clock.now.side_effect = lambda tz=None: fixed_now if tz else fixed_now.replace(tzinfo=None)
+        clock.strptime = datetime.strptime
+        decision = RiskManager(limits()).evaluate(trade, restarted.account, now=fixed_now)
+        result = restarted.execute(trade, decision)
     assert result["status"] == "filled_paper"
     assert restarted.account.orders_today == 1
     assert restarted.account.realized_pnl_today == Decimal("0.00")
-    assert restarted.account.trading_date
+    assert restarted.account.trading_date == fixed_now.date().isoformat()
 
 
 def test_paper_broker_requires_risk_approval_even_when_called_directly():
