@@ -213,7 +213,7 @@ def test_atomic_ledger_does_not_overwrite_account_for_duplicate_id(tmp_path):
 def test_risk_daily_counters_reset_on_new_utc_date_and_survive_restart(tmp_path):
     ledger = SQLitePaperLedger(tmp_path / "trading-day.sqlite3")
     broker = PaperBroker("500", ledger=ledger)
-    broker.account.trading_date = "2026-12-29"
+    broker.account.trading_date = (datetime.now(timezone.utc).date() - timedelta(days=1)).isoformat()
     broker.account.orders_today = 3
     broker.account.realized_pnl_today = Decimal("-10.00")
     ledger.save_account(broker.account)
