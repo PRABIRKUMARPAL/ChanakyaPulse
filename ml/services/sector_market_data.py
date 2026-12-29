@@ -107,11 +107,27 @@ class SectorMarketData:
             histories: dict[str, pd.DataFrame] = {}
             failed: list[str] = []
             stale: list[str] = []
-            for (name, _), frame in zip(names, fetched[1:]):
+            data_quality: list[dict[str, Any]] = []
+            for (name, symbol), frame in zip(names, fetched[1:]):
                 if isinstance(frame, BaseException) or frame is None or frame.empty:
                     failed.append(name)
+                    data_quality.append({
+                        "sector": name, "symbol": symbol, "status": "unavailable",
+                        "last_observation": None, "age_days": None,
+                    })
                     continue
-                if not self._is_fresh(frame):
+                latest = pd.Timestamp(frame.index.max())
+                latest_utc = latest.tz_localize("UTC") if latest.tzinfo is None else latest.tz_convert("UTC")
+                age_days = max(0.0, (pd.Timestamp(datetime.now(timezone.utc)) - latest_utc).total_seconds() / 86400)
+                fresh = self._is_fresh(frame)
+                data_quality.append({
+                    "sector": name,
+                    "symbol": symbol,
+                    "status": "fresh" if fresh else "stale",
+                    "last_observation": latest.isoformat(),
+                    "age_days": round(age_days, 2),
+                })
+                if not fresh:
                     stale.append(name)
                     continue
                 histories[name] = frame
@@ -124,6 +140,7 @@ class SectorMarketData:
             }
             result["sectors_unavailable"] = failed
             result["sectors_stale"] = stale
+            result["data_quality"] = data_quality
             result["benchmark_fresh"] = benchmark_fresh
             result["max_staleness_days"] = self.max_staleness_days
             result["data_period"] = self.period
