@@ -89,6 +89,56 @@ class StockPredictor:
         return StockPredictor._normalize_nse_frame(raw, symbol)
 
     @staticmethod
+    def _normalize_history(raw: Any, symbol: str, source: str) -> pd.DataFrame:
+        """Normalize provider output and reject unusable daily closing-price data."""
+        if raw is None or not isinstance(raw, (pd.DataFrame, pd.Series)):
+            return pd.DataFrame()
+
+        if isinstance(raw, pd.Series):
+            frame = raw.rename("Close").to_frame()
+        else:
+            frame = raw.copy()
+            if isinstance(frame.columns, pd.MultiIndex):
+                close_column = next(
+                    (
+                        column for column in frame.columns
+                        if any(str(level).strip().lower() == "close" for level in column)
+                    ),
+                    None,
+                )
+                if close_column is None:
+                    return pd.DataFrame()
+                frame = frame.loc[:, [close_column]].copy()
+                frame.columns = ["Close"]
+            elif "Close" not in frame.columns:
+                close_column = next(
+                    (column for column in frame.columns if str(column).strip().lower() == "close"),
+                    None,
+                )
+                if close_column is None:
+                    return pd.DataFrame()
+                frame = frame.rename(columns={close_column: "Close"})
+
+        if "Close" not in frame.columns:
+            return pd.DataFrame()
+
+        try:
+            frame.index = pd.to_datetime(frame.index, errors="coerce", utc=True).tz_convert(None)
+        except (TypeError, ValueError):
+            return pd.DataFrame()
+
+        frame.index.name = "Date"
+        frame["Close"] = pd.to_numeric(frame["Close"], errors="coerce")
+        frame = frame[~frame.index.isna()]
+        frame = frame.replace([np.inf, -np.inf], np.nan).dropna(subset=["Close"])
+        frame = frame[frame["Close"] > 0]
+        frame = frame[~frame.index.duplicated(keep="last")].sort_index()
+        if frame.empty:
+            return frame
+        frame.attrs["data_source"] = source
+        return frame
+
+    @staticmethod
     def _stooq_symbol(symbol: str) -> str:
         normalized = symbol.strip().lower()
         if normalized in {"^nsei", "^nsebank"} or normalized.endswith(".ns"):
@@ -151,8 +201,8 @@ class StockPredictor:
                     history = await loop.run_in_executor(None, downloader, normalized, period) if provider == "nse" else await loop.run_in_executor(None, downloader, normalized)
                     source = "nse_jugaad_data" if provider == "nse" else "stooq"
 
-                if history is not None and not history.empty and "Close" in history:
-                    history = history.copy()
+                history = self._normalize_history(history, normalized, source)
+                if not history.empty:
                     if provider == "stooq":
                         years = self._period_years(period)
                         cutoff = pd.Timestamp.now(tz=None).normalize() - pd.DateOffset(years=years)
