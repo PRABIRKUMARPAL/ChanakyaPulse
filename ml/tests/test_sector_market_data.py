@@ -145,3 +145,23 @@ def test_sector_analysis_reports_per_index_data_quality(monkeypatch):
 
 def test_financial_services_uses_yahoo_symbol_for_nifty_fin_service():
     assert NSE_SECTOR_INDICES["NIFTY FINANCIAL SERVICES"] == "NIFTY_FIN_SERVICE.NS"
+
+
+def test_sector_fetch_normalizes_yahoo_multiindex_close_columns(monkeypatch):
+    import numpy as np
+
+    class FakeTicker:
+        def history(self, period, auto_adjust):
+            columns = pd.MultiIndex.from_tuples(
+                [("Close", "^CNXIT"), ("Open", "^CNXIT")]
+            )
+            return pd.DataFrame(
+                np.array([[100.0, 99.0], [101.0, 100.0], [102.0, 101.0]]),
+                columns=columns,
+                index=pd.date_range("2026-12-24", periods=3, freq="B"),
+            )
+
+    monkeypatch.setattr("services.sector_market_data.yf.Ticker", lambda symbol: FakeTicker())
+    result = SectorMarketData._fetch_one("^CNXIT", "2y")
+    assert list(result.columns) == ["Close"]
+    assert result["Close"].tolist() == [100.0, 101.0, 102.0]
