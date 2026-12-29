@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 
-MIN_OBSERVATIONS = 60
+MIN_OBSERVATIONS = 61
 
 
 def classify_market(frame: pd.DataFrame) -> dict[str, Any]:
