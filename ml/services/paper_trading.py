@@ -112,6 +112,11 @@ class RiskManager:
         current = now or datetime.now(timezone.utc)
         if current.tzinfo is None:
             raise ValueError("now must be timezone-aware")
+        current_trading_date = current.astimezone(timezone.utc).date().isoformat()
+        if account.trading_date != current_trading_date:
+            account.trading_date = current_trading_date
+            account.orders_today = 0
+            account.realized_pnl_today = Decimal("0.00")
         if account.kill_switch_enabled:
             reasons.append("Kill switch is enabled")
         age = (current - intent.market_data_timestamp).total_seconds()
