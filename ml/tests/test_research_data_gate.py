@@ -5,7 +5,10 @@ import pytest
 from services.research_pipeline import ResearchPipeline
 
 
-def _history(end: str = "2026-12-29", count: int = 140) -> pd.DataFrame:
+def _history(end=None, count: int = 140) -> pd.DataFrame:
+    # Keep the clean-data fixture fresh whenever CI runs, not just on the
+    # date this test was originally written.
+    end = end if end is not None else pd.Timestamp.now(tz="UTC").normalize()
     index = pd.date_range(end=end, periods=count, freq="B", tz="UTC")
     return pd.DataFrame({"Close": np.linspace(100, 120, count)}, index=index)
 
