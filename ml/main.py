@@ -18,6 +18,7 @@ from services.research_pipeline import ResearchPipeline
 from services.sector_market_data import SectorMarketData
 from services.market_overview import MarketOverview
 from services.regime_validation import walk_forward_regime_report
+from services.regime_sensitivity import volatility_threshold_sensitivity
 from agents.research_agents import ChiefIntelligenceAgent
 
 load_dotenv()
@@ -208,7 +209,15 @@ async def get_market_overview():
 async def get_regime_validation():
     try:
         history = await stock_predictor.get_historical_data("^NSEI", "2y")
-        return walk_forward_regime_report(history, min_history=120, step=5, horizons=(5, 20))
+        return {
+            "walk_forward": walk_forward_regime_report(
+                history, min_history=120, step=5, horizons=(5, 20)
+            ),
+            "volatility_threshold_sensitivity": volatility_threshold_sensitivity(
+                history, thresholds=(0.25, 0.30, 0.35, 0.40, 0.45),
+                min_history=120, step=5, baseline_threshold=0.35
+            ),
+        }
     except Exception as exc:
         logger.exception("Market regime validation failed")
         raise HTTPException(status_code=502, detail="Market regime validation unavailable") from exc
