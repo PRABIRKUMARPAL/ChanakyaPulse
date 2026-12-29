@@ -141,3 +141,7 @@ def test_sector_analysis_reports_per_index_data_quality(monkeypatch):
     assert all(item["status"] == "fresh" for item in result["data_quality"])
     assert all(item["last_observation"] for item in result["data_quality"])
     assert all(item["age_days"] is not None for item in result["data_quality"])
+
+
+def test_financial_services_uses_yahoo_symbol_for_nifty_fin_service():
+    assert NSE_SECTOR_INDICES["NIFTY FINANCIAL SERVICES"] == "NIFTY_FIN_SERVICE.NS"
