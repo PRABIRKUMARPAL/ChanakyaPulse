@@ -94,6 +94,7 @@ class PaperAccount:
     orders_today: int = 0
     realized_pnl_today: Decimal = Decimal("0.00")
     kill_switch_enabled: bool = False
+    trading_date: str = ""
 
 
 @dataclass(frozen=True)
@@ -149,6 +150,7 @@ class SQLitePaperLedger:
         with self._connect() as db:
             db.execute("CREATE TABLE IF NOT EXISTS account_state (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS orders (client_order_id TEXT PRIMARY KEY, payload TEXT NOT NULL, created_at TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS trading_days (trading_date TEXT PRIMARY KEY, opening_equity TEXT NOT NULL, opening_cash TEXT NOT NULL)")
 
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -164,6 +166,7 @@ class SQLitePaperLedger:
             "orders_today": account.orders_today,
             "realized_pnl_today": str(account.realized_pnl_today),
             "kill_switch_enabled": account.kill_switch_enabled,
+            "trading_date": account.trading_date,
         }, separators=(",", ":"))
 
     def save_account(self, account: PaperAccount) -> None:
@@ -183,7 +186,31 @@ class SQLitePaperLedger:
             orders_today=int(data["orders_today"]),
             realized_pnl_today=money(data["realized_pnl_today"]),
             kill_switch_enabled=bool(data["kill_switch_enabled"]),
+            trading_date=data.get("trading_date", ""),
         )
+
+    def ensure_trading_day(self, account: PaperAccount, trading_date: str) -> dict:
+        """Persist opening account equity/cash once for each exchange trading date."""
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT opening_equity, opening_cash FROM trading_days WHERE trading_date=?",
+                (trading_date,),
+            ).fetchone()
+            if row is None:
+                db.execute(
+                    "INSERT INTO trading_days(trading_date,opening_equity,opening_cash) VALUES(?,?,?)",
+                    (trading_date, str(account.cash), str(account.cash)),
+                )
+                return {"trading_date": trading_date, "opening_equity": str(account.cash), "opening_cash": str(account.cash), "created": True}
+            return {"trading_date": trading_date, "opening_equity": row[0], "opening_cash": row[1], "created": False}
+
+    def orders_for_date(self, trading_date: str) -> list[dict]:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT payload FROM orders WHERE substr(created_at,1,10)=? ORDER BY created_at",
+                (trading_date,),
+            ).fetchall()
+        return [json.loads(row[0]) for row in rows]
 
     def get_order(self, client_order_id: str) -> dict | None:
         with self._connect() as db:
@@ -242,6 +269,14 @@ class PaperBroker:
             return self._execute_locked(intent, decision, client_order_id)
 
     def _execute_locked(self, intent: TradeIntent, decision: RiskDecision, client_order_id: str | None = None) -> dict:
+        today = datetime.now(timezone.utc).date().isoformat()
+        if self.account.trading_date != today:
+            self.account.trading_date = today
+            self.account.orders_today = 0
+            self.account.realized_pnl_today = Decimal("0.00")
+            if self.ledger:
+                self.ledger.ensure_trading_day(self.account, today)
+                self.ledger.save_account(self.account)
         if self.ledger and client_order_id is None:
             client_order_id = str(uuid.uuid4())
         if client_order_id and self.ledger:
