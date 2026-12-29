@@ -282,12 +282,14 @@ class PaperBroker:
     def _execute_locked(self, intent: TradeIntent, decision: RiskDecision, client_order_id: str | None = None) -> dict:
         today = datetime.now(timezone.utc).date().isoformat()
         if self.account.trading_date != today:
+            # Re-evaluate at execution time: risk approval may have been created
+            # before the UTC session boundary.
             self.account.trading_date = today
             self.account.orders_today = 0
             self.account.realized_pnl_today = Decimal("0.00")
         if self.ledger:
-            # Idempotent: create the day's opening snapshot even when RiskManager
-            # already rolled the in-memory counters before this execution.
+            # Persist the same effective date used by execution, without allowing
+            # the daily opening snapshot to be overwritten.
             self.ledger.ensure_trading_day(self.account, today)
             self.ledger.save_account(self.account)
         if self.ledger and client_order_id is None:
