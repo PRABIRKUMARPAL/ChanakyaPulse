@@ -25,6 +25,7 @@ def classify_market(frame: pd.DataFrame, volatility_threshold: float = 0.35) -> 
     close = pd.to_numeric(frame["Close"], errors="coerce")
     close = close.replace([np.inf, -np.inf], np.nan).dropna()
     close = close[close > 0]
+    close = close[~close.index.duplicated(keep="last")].sort_index()
     if len(close) < MIN_OBSERVATIONS:
         return _unavailable("insufficient_history", observations=len(close))
 
