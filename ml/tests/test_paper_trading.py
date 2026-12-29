@@ -147,3 +147,35 @@ def test_risk_limits_reject_caps_above_initial_capital():
             max_position_value=Decimal("300"), max_daily_loss=Decimal("25"),
             max_orders_per_day=3,
         )
+
+
+def test_paper_sell_deducts_fees_from_realized_pnl(tmp_path):
+    broker = PaperBroker(
+        "500", ledger=SQLitePaperLedger(tmp_path / "sell-fees.sqlite3"),
+        fee_rate="0.01", slippage_bps="0",
+    )
+    risk = RiskManager(limits())
+    buy = intent(price="100")
+    broker.execute(buy, risk.evaluate(buy, broker.account))
+    sell = intent(side=Side.SELL, price="110")
+    result = broker.execute(sell, risk.evaluate(sell, broker.account))
+    assert result["fees"] == "1.10"
+    assert broker.account.cash == Decimal("508.90")
+    assert broker.account.realized_pnl_today == Decimal("8.90")
+
+
+def test_paper_broker_rejects_invalid_cost_assumptions():
+    import pytest
+    with pytest.raises(ValueError):
+        PaperBroker("500", fee_rate="0.10")
+    with pytest.raises(ValueError):
+        PaperBroker("500", slippage_bps="501")
+
+
+def test_paper_ledger_persists_kill_switch_state(tmp_path):
+    ledger = SQLitePaperLedger(tmp_path / "kill-switch.sqlite3")
+    broker = PaperBroker("500", ledger=ledger)
+    broker.account.kill_switch_enabled = True
+    ledger.save_account(broker.account)
+    restored = PaperBroker("500", ledger=SQLitePaperLedger(tmp_path / "kill-switch.sqlite3"))
+    assert restored.account.kill_switch_enabled is True
