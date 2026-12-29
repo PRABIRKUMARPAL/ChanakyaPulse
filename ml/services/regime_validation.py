@@ -78,6 +78,9 @@ def walk_forward_regime_report(
                 "mean_return": float(values.mean()),
                 "median_return": float(np.median(values)),
                 "positive_fraction": float((values > 0).mean()),
+                "negative_fraction": float((values < 0).mean()),
+                "best_return": float(values.max()),
+                "worst_return": float(values.min()),
             }
         by_regime[regime] = stats
 
