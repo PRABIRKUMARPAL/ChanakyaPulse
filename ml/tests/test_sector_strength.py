@@ -63,3 +63,22 @@ def test_sector_strength_handles_no_usable_sector_data():
     )
     assert result["available"] is False
     assert result["reason"] == "no_sector_has_sufficient_valid_history"
+
+
+def test_sector_strength_requires_common_aligned_sessions():
+    benchmark = _history(0.001, count=100)
+    sector = _history(0.003, count=100)
+    sector.index = pd.date_range("2027-01-01", periods=100, freq="B")
+    result = analyze_sector_strength({"IT": sector}, benchmark)
+    assert result["available"] is False
+    assert result["reason"] == "no_sector_has_sufficient_valid_history"
+
+
+def test_sector_strength_uses_common_dates_for_relative_performance():
+    benchmark = _history(0.001, count=150)
+    sector = _history(0.003, count=150)
+    sector = sector.iloc[10:].copy()
+    result = analyze_sector_strength({"IT": sector}, benchmark)
+    assert result["available"] is True
+    assert result["sectors"][0]["sector"] == "IT"
+    assert result["sectors"][0]["relative_strength_60d"] > 0
