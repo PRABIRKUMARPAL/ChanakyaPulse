@@ -41,3 +41,12 @@ def test_market_classifier_reports_confidence_not_probability():
     result = classify_market(_prices(0.001))
     assert result["confidence"] in {"low", "moderate", "high"}
     assert result["confidence_is_probability"] is False
+
+
+def test_market_classifier_requires_61_prices_for_60_session_return():
+    insufficient = classify_market(_prices(0.001, count=60))
+    sufficient = classify_market(_prices(0.001, count=61))
+    assert insufficient["available"] is False
+    assert insufficient["reason"] == "insufficient_history"
+    assert sufficient["available"] is True
+    assert np.isfinite(sufficient["metrics"]["return_60d"])
