@@ -95,3 +95,31 @@ def test_freshness_rejects_future_dated_history():
     future = datetime.now(timezone.utc) + timedelta(days=1)
     frame = pd.DataFrame({"Close": [100.0]}, index=[future])
     assert service._is_fresh(frame) is False
+
+
+def test_concurrent_sector_requests_share_one_cache_refresh(monkeypatch):
+    import asyncio
+    import time
+    import numpy as np
+
+    calls = []
+
+    def fake_fetch(symbol, period):
+        calls.append(symbol)
+        time.sleep(0.01)
+        prices = 100 * np.cumprod(np.full(100, 1.001))
+        return pd.DataFrame(
+            {"Close": prices},
+            index=pd.date_range("2026-01-01", periods=100, freq="B"),
+        )
+
+    monkeypatch.setattr(SectorMarketData, "_fetch_one", staticmethod(fake_fetch))
+
+    async def run():
+        service = SectorMarketData(cache_ttl_seconds=900)
+        return await asyncio.gather(service.analyze(), service.analyze(), service.analyze())
+
+    results = asyncio.run(run())
+    assert sum(not item["cache"]["hit"] for item in results) == 1
+    assert sum(item["cache"]["hit"] for item in results) == 2
+    assert len(calls) == len(NSE_SECTOR_INDICES) + 1
