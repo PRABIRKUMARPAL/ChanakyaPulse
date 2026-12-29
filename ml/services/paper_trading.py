@@ -264,6 +264,61 @@ class SQLitePaperLedger:
             row = db.execute("SELECT payload FROM orders WHERE client_order_id=?", (client_order_id,)).fetchone()
         return json.loads(row[0]) if row else None
 
+    def reconcile_account(self) -> dict:
+        """Compare the durable account snapshot with the latest verifiable fill.
+
+        Historical journal rows written before account_after was introduced are
+        reported as unverifiable; they are never treated as reconciled.
+        """
+        account = self.load_account()
+        if account is None:
+            return {"status": "account_missing", "reason": "No durable account snapshot exists"}
+
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT client_order_id, payload FROM orders ORDER BY created_at DESC"
+            ).fetchall()
+
+        latest_fill = None
+        for client_order_id, payload in rows:
+            record = json.loads(payload)
+            if record.get("status") == "filled_paper":
+                latest_fill = (client_order_id, record)
+                break
+
+        if latest_fill is None:
+            return {"status": "no_filled_orders", "reason": "No filled paper orders exist"}
+
+        client_order_id, record = latest_fill
+        expected = record.get("account_after")
+        if not isinstance(expected, dict):
+            return {
+                "status": "legacy_unverifiable",
+                "client_order_id": client_order_id,
+                "reason": "The latest filled order predates post-execution snapshots",
+            }
+
+        actual = {
+            "cash": str(account.cash),
+            "positions": {
+                symbol: {"quantity": position.quantity, "average_price": str(position.average_price)}
+                for symbol, position in sorted(account.positions.items())
+            },
+        }
+        expected_positions = {
+            symbol: {"quantity": int(position["quantity"]), "average_price": str(position["average_price"])}
+            for symbol, position in sorted(expected.get("positions", {}).items())
+        }
+        normalized_expected = {"cash": str(expected.get("cash")), "positions": expected_positions}
+        if actual != normalized_expected:
+            return {
+                "status": "mismatch",
+                "client_order_id": client_order_id,
+                "expected": normalized_expected,
+                "actual": actual,
+            }
+        return {"status": "verified", "client_order_id": client_order_id, "checks": ["cash", "positions"]}
+
     def record_order(self, client_order_id: str, record: dict) -> bool:
         with self._connect() as db:
             cursor = db.execute(
@@ -382,6 +437,13 @@ class PaperBroker:
             "fill_price": str(fill_price), "gross_value": str(gross_value),
             "fees": str(fees), "slippage_bps": str(self.slippage_bps),
             "timestamp": datetime.now(timezone.utc).isoformat(),
+            "account_after": {
+                "cash": str(self.account.cash),
+                "positions": {
+                    symbol: {"quantity": held.quantity, "average_price": str(held.average_price)}
+                    for symbol, held in sorted(self.account.positions.items())
+                },
+            },
             "note": "Simulated paper fill; fee and slippage assumptions are configurable, not broker quotes.",
         }
         self.order_log.append(record)

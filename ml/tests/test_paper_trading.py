@@ -297,3 +297,56 @@ def test_daily_opening_equity_persists_across_paper_account_restart(tmp_path):
 
     restored = PaperBroker("500", ledger=SQLitePaperLedger(tmp_path / "equity-baseline.sqlite3"))
     assert restored.account.day_opening_equity == Decimal("475.25")
+
+
+
+def test_ledger_reconciliation_verifies_latest_fill_against_account_snapshot(tmp_path):
+    ledger = SQLitePaperLedger(tmp_path / "reconcile-ok.sqlite3")
+    broker = PaperBroker("500", ledger=ledger)
+    trade = intent(price="100")
+    result = broker.execute(
+        trade, RiskManager(limits()).evaluate(trade, broker.account),
+        client_order_id="reconcile-buy-1",
+    )
+
+    reconciliation = ledger.reconcile_account()
+
+    assert result["status"] == "filled_paper"
+    assert reconciliation["status"] == "verified"
+    assert reconciliation["client_order_id"] == "reconcile-buy-1"
+    assert reconciliation["checks"] == ["cash", "positions"]
+
+
+def test_ledger_reconciliation_detects_account_snapshot_mismatch(tmp_path):
+    ledger = SQLitePaperLedger(tmp_path / "reconcile-mismatch.sqlite3")
+    broker = PaperBroker("500", ledger=ledger)
+    trade = intent(price="100")
+    broker.execute(
+        trade, RiskManager(limits()).evaluate(trade, broker.account),
+        client_order_id="reconcile-buy-2",
+    )
+    broker.account.cash = Decimal("399.00")
+    ledger.save_account(broker.account)
+
+    reconciliation = ledger.reconcile_account()
+
+    assert reconciliation["status"] == "mismatch"
+    assert reconciliation["client_order_id"] == "reconcile-buy-2"
+    assert reconciliation["expected"]["cash"] == "400.00"
+    assert reconciliation["actual"]["cash"] == "399.00"
+
+
+def test_ledger_reconciliation_does_not_claim_legacy_fills_are_verified(tmp_path):
+    ledger = SQLitePaperLedger(tmp_path / "reconcile-legacy.sqlite3")
+    account = PaperAccount(cash=Decimal("400.00"))
+    account.positions["TEST"] = Position(quantity=1, average_price=Decimal("100.00"))
+    ledger.save_account(account)
+    ledger.record_order(
+        "legacy-fill",
+        {"status": "filled_paper", "symbol": "TEST", "side": "BUY", "quantity": 1},
+    )
+
+    reconciliation = ledger.reconcile_account()
+
+    assert reconciliation["status"] == "legacy_unverifiable"
+    assert reconciliation["client_order_id"] == "legacy-fill"
