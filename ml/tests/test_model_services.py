@@ -136,3 +136,58 @@ def test_research_rsi_reaches_100_for_only_gains():
 def test_research_rsi_reaches_zero_for_only_losses():
     frame = pd.DataFrame({"Close": np.arange(180.0, 100.0, -1.0)}, index=pd.date_range("2026-01-01", periods=80))
     assert ResearchPipeline._indicators(frame)["rsi14"] == pytest.approx(0.0)
+
+
+
+def test_correlation_uses_returns_not_price_levels():
+    from services.correlation_finder import CorrelationFinder
+
+    finder = CorrelationFinder(FakeMLflow())
+    dates = pd.date_range("2025-01-01", periods=80, freq="B")
+    # Both price series trend upward, but their daily returns are intentionally
+    # different. Correlation must be calculated from aligned returns.
+    a = pd.Series(100 * np.exp(np.linspace(0, 1, 80)), index=dates)
+    shocks = np.tile([0.01, -0.005, 0.002, -0.008], 20)
+    b = pd.Series(200 * np.exp(np.cumsum(shocks)), index=dates)
+
+    async def fake_get(symbol, period="1y"):
+        return {"A": a, "B": b}[symbol]
+
+    finder.get_stock_data = fake_get
+    result = asyncio.run(finder.find_related_stocks(["A", "B"]))
+
+    expected = pd.concat([a.rename("A"), b.rename("B")], axis=1).pct_change(fill_method=None).dropna().corr()
+    assert result["method"] == "Pearson correlation of aligned daily percentage returns"
+    assert result["observations"] == 79
+    assert result["correlation_matrix"]["A"]["B"] == pytest.approx(expected.loc["A", "B"])
+
+
+def test_correlation_cache_expires_and_returns_copies():
+    from services.correlation_finder import CorrelationFinder
+    import time
+
+    finder = CorrelationFinder(FakeMLflow())
+    dates = pd.date_range("2026-01-01", periods=3, freq="D")
+    original = pd.Series([100.0, 101.0, 102.0], index=dates)
+    finder.cache["TEST_1y"] = {
+        "data": original.copy(),
+        "cached_at": time.monotonic(),
+    }
+
+    async def unexpected_fetch(*args, **kwargs):
+        raise AssertionError("A fresh cache entry should avoid a provider request")
+
+    finder.get_stock_data.__class__  # Keep the instance method untouched for this cache test.
+    # Exercise the cache path without depending on network access.
+    import unittest.mock
+    with unittest.mock.patch("services.correlation_finder.yf.Ticker", side_effect=AssertionError("unexpected fetch")):
+        first = asyncio.run(finder.get_stock_data("TEST", "1y"))
+    first.iloc[0] = -1
+    second = asyncio.run(finder.get_stock_data("TEST", "1y"))
+    assert second.iloc[0] == 100.0
+
+    finder.cache["TEST_1y"]["cached_at"] -= finder.cache_ttl_seconds + 1
+    with unittest.mock.patch("services.correlation_finder.yf.Ticker") as ticker:
+        ticker.return_value.history.return_value = pd.DataFrame({"Close": [110.0]}, index=[dates[-1]])
+        refreshed = asyncio.run(finder.get_stock_data("TEST", "1y"))
+    assert refreshed.iloc[0] == 110.0
