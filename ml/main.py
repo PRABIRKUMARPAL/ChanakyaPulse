@@ -15,6 +15,7 @@ from services.earnings_summarizer import EarningsSummarizer
 from services.news_sentiment import NewsSentimentAnalyzer
 from services.pro_predictor import StockPredictor
 from services.research_pipeline import ResearchPipeline
+from services.sector_market_data import SectorMarketData
 from agents.research_agents import ChiefIntelligenceAgent
 
 load_dotenv()
@@ -27,6 +28,7 @@ sentiment_analyzer = None
 stock_predictor = None
 mlflow_client = None
 research_pipeline = None
+sector_market_data = None
 chief_intelligence_agent = None
 
 
@@ -64,13 +66,14 @@ class ResearchRequest(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global correlation_finder, earnings_summarizer, sentiment_analyzer, stock_predictor, mlflow_client, research_pipeline, chief_intelligence_agent
+    global correlation_finder, earnings_summarizer, sentiment_analyzer, stock_predictor, mlflow_client, research_pipeline, chief_intelligence_agent, sector_market_data
     mlflow_client = MLflowClient()
     correlation_finder = CorrelationFinder(mlflow_client)
     earnings_summarizer = EarningsSummarizer(mlflow_client)
     sentiment_analyzer = NewsSentimentAnalyzer(mlflow_client)
     stock_predictor = StockPredictor(mlflow_client)
     research_pipeline = ResearchPipeline(stock_predictor, sentiment_analyzer, mlflow_client)
+    sector_market_data = SectorMarketData()
     chief_intelligence_agent = ChiefIntelligenceAgent()
     logger.info("ML service initialized; transformer weights load on first request.")
     yield
@@ -186,6 +189,15 @@ async def monte_carlo_simulation(request: MonteCarloRequest):
     except Exception as exc:
         logger.exception("Monte Carlo simulation failed")
         raise HTTPException(status_code=502, detail="Monte Carlo simulation unavailable") from exc
+
+
+@app.get("/api/market/sector-strength")
+async def get_sector_strength():
+    try:
+        return await sector_market_data.analyze()
+    except Exception as exc:
+        logger.exception("Sector strength analysis failed")
+        raise HTTPException(status_code=502, detail="Sector market data unavailable") from exc
 
 
 @app.post("/api/research/{symbol}")
