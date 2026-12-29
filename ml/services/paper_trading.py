@@ -1,14 +1,13 @@
-"""Deterministic risk gate and paper-only execution for ChanakyaPulse AI Trader.
-
-This module cannot place real broker orders. Live execution must be implemented
-as a separate reviewed adapter after paper-trading and safety gates are met.
-"""
+"""Deterministic risk gate and durable paper-only execution for ChanakyaPulse."""
 from __future__ import annotations
 
+import json
+import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from enum import Enum
+from pathlib import Path
 from typing import Dict, List
 
 
@@ -41,6 +40,8 @@ class TradeIntent:
         object.__setattr__(self, "reference_price", money(self.reference_price))
         if not self.symbol:
             raise ValueError("symbol is required")
+        if not isinstance(self.side, Side):
+            raise ValueError("side must be a Side enum")
         if self.quantity <= 0:
             raise ValueError("quantity must be positive")
         if self.reference_price <= 0:
@@ -66,6 +67,12 @@ class RiskLimits:
             object.__setattr__(self, name, value)
             if value <= 0:
                 raise ValueError(f"{name} must be positive")
+        if self.max_order_value > self.initial_capital:
+            raise ValueError("max_order_value cannot exceed initial_capital")
+        if self.max_position_value > self.initial_capital:
+            raise ValueError("max_position_value cannot exceed initial_capital")
+        if self.max_daily_loss > self.initial_capital:
+            raise ValueError("max_daily_loss cannot exceed initial_capital")
         if self.max_orders_per_day < 1:
             raise ValueError("max_orders_per_day must be at least 1")
         if self.max_market_data_age_seconds < 1:
@@ -97,26 +104,18 @@ class RiskManager:
     def __init__(self, limits: RiskLimits):
         self.limits = limits
 
-    def evaluate(
-        self,
-        intent: TradeIntent,
-        account: PaperAccount,
-        *,
-        now: datetime | None = None,
-    ) -> RiskDecision:
+    def evaluate(self, intent: TradeIntent, account: PaperAccount, *, now: datetime | None = None) -> RiskDecision:
         reasons: List[str] = []
         current = now or datetime.now(timezone.utc)
         if current.tzinfo is None:
             raise ValueError("now must be timezone-aware")
         if account.kill_switch_enabled:
             reasons.append("Kill switch is enabled")
-
         age = (current - intent.market_data_timestamp).total_seconds()
         if age < -5:
             reasons.append("Market-data timestamp is in the future")
         elif age > self.limits.max_market_data_age_seconds:
             reasons.append("Market data is stale")
-
         order_value = money(intent.reference_price * intent.quantity)
         if order_value > self.limits.max_order_value:
             reasons.append("Order value exceeds configured limit")
@@ -124,7 +123,6 @@ class RiskManager:
             reasons.append("Daily order limit reached")
         if account.realized_pnl_today <= -self.limits.max_daily_loss:
             reasons.append("Daily loss limit reached")
-
         position = account.positions.get(intent.symbol, Position())
         current_position_value = money(position.quantity * intent.reference_price)
         if intent.side == Side.BUY:
@@ -137,60 +135,140 @@ class RiskManager:
                 reasons.append("Sell quantity exceeds available holdings")
         else:
             reasons.append("Unsupported order side")
-
         return RiskDecision(approved=not reasons, reasons=reasons)
 
 
-class PaperBroker:
-    """In-memory paper broker. Fills at reference price; costs/slippage not modeled."""
+class SQLitePaperLedger:
+    """SQLite-backed account snapshot and idempotent order journal."""
+    def __init__(self, path: str | Path):
+        self.path = str(path)
+        if self.path != ":memory:":
+            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as db:
+            db.execute("CREATE TABLE IF NOT EXISTS account_state (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS orders (client_order_id TEXT PRIMARY KEY, payload TEXT NOT NULL, created_at TEXT NOT NULL)")
 
-    def __init__(self, initial_capital: Decimal | int | float | str):
-        self.account = PaperAccount(cash=money(initial_capital))
-        if self.account.cash <= 0:
+    def _connect(self):
+        db = sqlite3.connect(self.path, timeout=10)
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=FULL")
+        return db
+
+    @staticmethod
+    def _account_payload(account: PaperAccount) -> str:
+        return json.dumps({
+            "cash": str(account.cash),
+            "positions": {key: {"quantity": value.quantity, "average_price": str(value.average_price)} for key, value in account.positions.items()},
+            "orders_today": account.orders_today,
+            "realized_pnl_today": str(account.realized_pnl_today),
+            "kill_switch_enabled": account.kill_switch_enabled,
+        }, separators=(",", ":"))
+
+    def save_account(self, account: PaperAccount) -> None:
+        payload = self._account_payload(account)
+        with self._connect() as db:
+            db.execute("INSERT INTO account_state(id,payload) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", (payload,))
+
+    def load_account(self) -> PaperAccount | None:
+        with self._connect() as db:
+            row = db.execute("SELECT payload FROM account_state WHERE id=1").fetchone()
+        if row is None:
+            return None
+        data = json.loads(row[0])
+        return PaperAccount(
+            cash=money(data["cash"]),
+            positions={key: Position(int(value["quantity"]), money(value["average_price"])) for key, value in data["positions"].items()},
+            orders_today=int(data["orders_today"]),
+            realized_pnl_today=money(data["realized_pnl_today"]),
+            kill_switch_enabled=bool(data["kill_switch_enabled"]),
+        )
+
+    def get_order(self, client_order_id: str) -> dict | None:
+        with self._connect() as db:
+            row = db.execute("SELECT payload FROM orders WHERE client_order_id=?", (client_order_id,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def record_order(self, client_order_id: str, record: dict) -> bool:
+        with self._connect() as db:
+            cursor = db.execute(
+                "INSERT OR IGNORE INTO orders(client_order_id,payload,created_at) VALUES(?,?,?)",
+                (client_order_id, json.dumps(record, separators=(",", ":")), datetime.now(timezone.utc).isoformat()),
+            )
+            return cursor.rowcount == 1
+
+
+class PaperBroker:
+    """Paper-only broker with optional durable ledger and configurable costs."""
+    def __init__(self, initial_capital: Decimal | int | float | str, ledger: SQLitePaperLedger | None = None,
+                 fee_rate: Decimal | str = Decimal("0"), slippage_bps: Decimal | str = Decimal("0")):
+        self.ledger = ledger
+        self.fee_rate = Decimal(str(fee_rate))
+        self.slippage_bps = Decimal(str(slippage_bps))
+        if not self.fee_rate.is_finite() or not Decimal("0") <= self.fee_rate <= Decimal("0.05"):
+            raise ValueError("fee_rate must be between 0 and 0.05")
+        if not self.slippage_bps.is_finite() or not Decimal("0") <= self.slippage_bps <= Decimal("500"):
+            raise ValueError("slippage_bps must be between 0 and 500")
+        restored = ledger.load_account() if ledger else None
+        self.account = restored or PaperAccount(cash=money(initial_capital))
+        if self.account.cash < 0 or (restored is None and self.account.cash <= 0):
             raise ValueError("initial_capital must be positive")
         self.order_log: List[dict] = []
 
-    def execute(self, intent: TradeIntent, decision: RiskDecision) -> dict:
+    def execute(self, intent: TradeIntent, decision: RiskDecision, client_order_id: str | None = None) -> dict:
+        if client_order_id and self.ledger:
+            existing = self.ledger.get_order(client_order_id)
+            if existing is not None:
+                return existing
         if not decision.approved:
-            record = {
-                "status": "rejected",
-                "symbol": intent.symbol,
-                "side": intent.side.value,
-                "quantity": intent.quantity,
-                "reasons": list(decision.reasons),
-            }
+            record = {"status": "rejected", "symbol": intent.symbol, "side": intent.side.value,
+                      "quantity": intent.quantity, "reasons": list(decision.reasons)}
             self.order_log.append(record)
+            if client_order_id and self.ledger:
+                self.ledger.record_order(client_order_id, record)
             return record
 
-        value = money(intent.reference_price * intent.quantity)
-        position = self.account.positions.setdefault(intent.symbol, Position())
+        slip = self.slippage_bps / Decimal("10000")
+        direction = Decimal("1") + slip if intent.side == Side.BUY else Decimal("1") - slip
+        fill_price = money(intent.reference_price * direction)
+        gross_value = money(fill_price * intent.quantity)
+        fees = money(gross_value * self.fee_rate)
+        position = self.account.positions.get(intent.symbol, Position())
+        if intent.side == Side.BUY and gross_value + fees > self.account.cash:
+            record = {"status": "rejected", "symbol": intent.symbol, "side": intent.side.value,
+                      "quantity": intent.quantity, "reasons": ["Insufficient cash after fees and slippage"]}
+            self.order_log.append(record)
+            if client_order_id and self.ledger:
+                self.ledger.record_order(client_order_id, record)
+            return record
+
         if intent.side == Side.BUY:
+            total_cost = position.average_price * position.quantity + gross_value + fees
             new_quantity = position.quantity + intent.quantity
-            total_cost = position.average_price * position.quantity + value
             position.average_price = money(total_cost / new_quantity)
             position.quantity = new_quantity
-            self.account.cash = money(self.account.cash - value)
+            self.account.positions[intent.symbol] = position
+            self.account.cash = money(self.account.cash - gross_value - fees)
         else:
-            proceeds = value
+            proceeds = money(gross_value - fees)
             cost_basis = money(position.average_price * intent.quantity)
             position.quantity -= intent.quantity
             self.account.cash = money(self.account.cash + proceeds)
-            self.account.realized_pnl_today = money(
-                self.account.realized_pnl_today + proceeds - cost_basis
-            )
+            self.account.realized_pnl_today = money(self.account.realized_pnl_today + proceeds - cost_basis)
             if position.quantity == 0:
                 self.account.positions.pop(intent.symbol, None)
 
         self.account.orders_today += 1
         record = {
-            "status": "filled_paper",
-            "symbol": intent.symbol,
-            "side": intent.side.value,
-            "quantity": intent.quantity,
-            "fill_price": str(intent.reference_price),
-            "gross_value": str(value),
+            "status": "filled_paper", "symbol": intent.symbol, "side": intent.side.value,
+            "quantity": intent.quantity, "reference_price": str(intent.reference_price),
+            "fill_price": str(fill_price), "gross_value": str(gross_value),
+            "fees": str(fees), "slippage_bps": str(self.slippage_bps),
             "timestamp": datetime.now(timezone.utc).isoformat(),
-            "note": "Paper fill at reference price; fees, taxes and slippage are not modeled.",
+            "note": "Simulated paper fill; fee and slippage assumptions are configurable, not broker quotes.",
         }
         self.order_log.append(record)
+        if self.ledger:
+            self.ledger.save_account(self.account)
+            if client_order_id:
+                self.ledger.record_order(client_order_id, record)
         return record
