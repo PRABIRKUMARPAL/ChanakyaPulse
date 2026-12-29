@@ -256,3 +256,45 @@ def test_trading_day_store_is_idempotent(tmp_path):
     assert first["created"] is True
     assert second["created"] is False
     assert second["opening_cash"] == "500.00"
+
+
+def test_risk_blocks_trade_when_unrealized_daily_equity_loss_exceeds_limit():
+    broker = PaperBroker("500")
+    broker.account.cash = Decimal("400.00")
+    broker.account.positions["TEST"] = __import__(
+        "services.paper_trading", fromlist=["Position"]
+    ).Position(quantity=1, average_price=Decimal("100.00"))
+    broker.account.trading_date = datetime.now(timezone.utc).date().isoformat()
+    broker.account.day_opening_equity = Decimal("500.00")
+
+    trade = intent(price="70")
+    decision = RiskManager(limits()).evaluate(
+        trade, broker.account, market_prices={"TEST": "70"}
+    )
+
+    assert not decision.approved
+    assert "Daily equity loss limit reached" in decision.reasons
+
+
+def test_risk_requires_marks_for_every_held_position_when_equity_guard_enabled():
+    broker = PaperBroker("500")
+    broker.account.positions["TEST"] = __import__(
+        "services.paper_trading", fromlist=["Position"]
+    ).Position(quantity=1, average_price=Decimal("100.00"))
+
+    decision = RiskManager(limits()).evaluate(
+        intent(), broker.account, market_prices={}
+    )
+
+    assert not decision.approved
+    assert any("Missing market prices for held positions" in reason for reason in decision.reasons)
+
+
+def test_daily_opening_equity_persists_across_paper_account_restart(tmp_path):
+    ledger = SQLitePaperLedger(tmp_path / "equity-baseline.sqlite3")
+    broker = PaperBroker("500", ledger=ledger)
+    broker.account.day_opening_equity = Decimal("475.25")
+    ledger.save_account(broker.account)
+
+    restored = PaperBroker("500", ledger=SQLitePaperLedger(tmp_path / "equity-baseline.sqlite3"))
+    assert restored.account.day_opening_equity == Decimal("475.25")
