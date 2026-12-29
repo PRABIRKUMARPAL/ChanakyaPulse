@@ -85,7 +85,25 @@ def walk_forward_regime_report(
         by_regime[regime] = stats
 
     labels = [row["regime"] for row in samples]
-    transitions = sum(left != right for left, right in zip(labels, labels[1:]))
+    transition_pairs: dict[str, int] = {}
+    for left, right in zip(labels, labels[1:]):
+        if left != right:
+            pair = f"{left}_to_{right}"
+            transition_pairs[pair] = transition_pairs.get(pair, 0) + 1
+    transitions = sum(transition_pairs.values())
+    run_lengths: list[int] = []
+    current_length = 0
+    previous = None
+    for label in labels:
+        if label == previous:
+            current_length += 1
+        else:
+            if current_length:
+                run_lengths.append(current_length)
+            current_length = 1
+            previous = label
+    if current_length:
+        run_lengths.append(current_length)
     return {
         "available": True,
         "method": "expanding-window walk-forward; labels use past data only",
@@ -98,6 +116,15 @@ def walk_forward_regime_report(
             for regime in ("bull", "bear", "sideways", "volatile")
         },
         "regime_transitions": int(transitions),
+        "transition_rate": float(transitions / max(len(labels) - 1, 1)),
+        "transition_pairs": transition_pairs,
+        "regime_stability": {
+            "mean_consecutive_samples": float(np.mean(run_lengths)),
+            "median_consecutive_samples": float(np.median(run_lengths)),
+            "max_consecutive_samples": int(max(run_lengths)),
+            "segments": len(run_lengths),
+            "note": "Sample persistence depends on the configured step_sessions.",
+        },
         "regime_metrics": by_regime,
         "limitations": [
             "Forward returns are descriptive outcomes, not proof of predictive power.",
