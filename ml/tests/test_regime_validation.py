@@ -58,3 +58,13 @@ def test_walk_forward_reports_downside_and_range_statistics():
         assert 0 <= stats["negative_fraction"] <= 1
         assert stats["worst_return"] <= stats["best_return"]
         assert stats["worst_return"] <= stats["mean_return"] <= stats["best_return"]
+
+
+def test_walk_forward_reports_regime_stability_and_transitions():
+    result = walk_forward_regime_report(_prices(), min_history=100, step=5)
+    assert result["transition_rate"] >= 0
+    assert sum(result["transition_pairs"].values()) == result["regime_transitions"]
+    stability = result["regime_stability"]
+    assert stability["segments"] >= 1
+    assert stability["max_consecutive_samples"] >= stability["median_consecutive_samples"]
+    assert stability["mean_consecutive_samples"] > 0
