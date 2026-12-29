@@ -154,6 +154,9 @@ class SQLitePaperLedger:
             columns = {row[1] for row in db.execute("PRAGMA table_info(trading_days)").fetchall()}
             if "max_equity" not in columns:
                 db.execute("ALTER TABLE trading_days ADD COLUMN max_equity TEXT NOT NULL DEFAULT '0'")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(trading_days)").fetchall()}
+            if "max_equity" not in columns:
+                db.execute("ALTER TABLE trading_days ADD COLUMN max_equity TEXT NOT NULL DEFAULT '0'")
 
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -206,13 +209,6 @@ class SQLitePaperLedger:
                 )
                 return {"trading_date": trading_date, "opening_equity": str(opening_equity if opening_equity is not None else account.cash), "opening_cash": str(account.cash), "created": True}
             return {"trading_date": trading_date, "opening_equity": row[0], "opening_cash": row[1], "created": False}
-
-    def update_daily_equity(self, trading_date: str, equity: Decimal) -> None:
-        with self._connect() as db:
-            db.execute(
-                "UPDATE trading_days SET max_equity=MAX(CAST(max_equity AS REAL), ?) WHERE trading_date=?",
-                (float(equity), trading_date),
-            )
 
     def orders_for_date(self, trading_date: str) -> list[dict]:
         with self._connect() as db:
