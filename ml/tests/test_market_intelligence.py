@@ -50,3 +50,12 @@ def test_market_classifier_requires_61_prices_for_60_session_return():
     assert insufficient["reason"] == "insufficient_history"
     assert sufficient["available"] is True
     assert np.isfinite(sufficient["metrics"]["return_60d"])
+
+
+def test_market_classifier_sorts_history_and_removes_duplicate_dates():
+    frame = _prices(0.001, count=100)
+    frame = pd.concat([frame.iloc[::-1], frame.iloc[[-1]]])
+    result = classify_market(frame)
+    assert result["available"] is True
+    assert result["label"] == "bull"
+    assert result["metrics"]["observations"] == 100
