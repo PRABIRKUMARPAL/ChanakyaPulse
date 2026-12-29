@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from datetime import datetime, timezone
 from copy import deepcopy
 from typing import Any
 
@@ -37,8 +38,9 @@ NSE_SECTOR_INDICES = {
 class SectorMarketData:
     """Fetch configured sector-index histories and calculate relative strength."""
 
-    def __init__(self, period: str = "2y", cache_ttl_seconds: int = 900):
+    def __init__(self, period: str = "2y", cache_ttl_seconds: int = 900, max_staleness_days: int = 7):
         self.period = period
+        self.max_staleness_days = max(1, max_staleness_days)
         self.cache_ttl_seconds = max(0, cache_ttl_seconds)
         self._cached_at = 0.0
         self._cached_result: dict[str, Any] | None = None
@@ -59,6 +61,17 @@ class SectorMarketData:
         result = result[result["Close"] > 0]
         result = result[~result.index.duplicated(keep="last")].sort_index()
         return result
+
+    def _is_fresh(self, frame: pd.DataFrame) -> bool:
+        if frame is None or frame.empty:
+            return False
+        latest = pd.Timestamp(frame.index.max())
+        if latest.tzinfo is None:
+            latest = latest.tz_localize("UTC")
+        else:
+            latest = latest.tz_convert("UTC")
+        age_days = (pd.Timestamp(datetime.now(timezone.utc)) - latest).total_seconds() / 86400
+        return 0 <= age_days <= self.max_staleness_days
 
     async def _fetch_limited(self, loop, symbol: str) -> pd.DataFrame:
         async with self._fetch_semaphore:
@@ -87,12 +100,19 @@ class SectorMarketData:
         if isinstance(benchmark, BaseException):
             logger.warning("NIFTY 50 benchmark retrieval failed: %s", benchmark)
             benchmark = pd.DataFrame()
+        benchmark_fresh = self._is_fresh(benchmark)
+        if not benchmark_fresh:
+            benchmark = pd.DataFrame()
 
         histories: dict[str, pd.DataFrame] = {}
         failed: list[str] = []
+        stale: list[str] = []
         for (name, _), frame in zip(names, fetched[1:]):
             if isinstance(frame, BaseException) or frame is None or frame.empty:
                 failed.append(name)
+                continue
+            if not self._is_fresh(frame):
+                stale.append(name)
                 continue
             histories[name] = frame
 
@@ -103,6 +123,9 @@ class SectorMarketData:
             name: symbol for name, symbol in names if name in histories
         }
         result["sectors_unavailable"] = failed
+        result["sectors_stale"] = stale
+        result["benchmark_fresh"] = benchmark_fresh
+        result["max_staleness_days"] = self.max_staleness_days
         result["data_period"] = self.period
         result["cache"] = {"hit": False, "ttl_seconds": self.cache_ttl_seconds}
         self._cached_result = deepcopy(result)
