@@ -16,7 +16,7 @@ def test_fundamental_service_normalizes_supported_numeric_metrics():
         result = asyncio.run(FundamentalDataService().fetch("RELIANCE.NS"))
     assert result["symbol"] == "RELIANCE.NS"
     assert result["available"] is True
-    assert result["status"] == "available"
+    assert result["status"] == "partial"
     assert result["metrics"]["market_cap"] == 1_000_000
     assert result["metrics"]["return_on_equity"] == 0.21
     assert "earnings_growth" in result["missing_metrics"]
