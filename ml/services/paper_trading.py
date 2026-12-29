@@ -95,6 +95,7 @@ class PaperAccount:
     realized_pnl_today: Decimal = Decimal("0.00")
     kill_switch_enabled: bool = False
     trading_date: str = ""
+    day_opening_equity: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -107,7 +108,14 @@ class RiskManager:
     def __init__(self, limits: RiskLimits):
         self.limits = limits
 
-    def evaluate(self, intent: TradeIntent, account: PaperAccount, *, now: datetime | None = None) -> RiskDecision:
+    def evaluate(
+        self,
+        intent: TradeIntent,
+        account: PaperAccount,
+        *,
+        now: datetime | None = None,
+        market_prices: Dict[str, Decimal | int | float | str] | None = None,
+    ) -> RiskDecision:
         reasons: List[str] = []
         current = now or datetime.now(timezone.utc)
         if current.tzinfo is None:
@@ -117,6 +125,7 @@ class RiskManager:
             account.trading_date = current_trading_date
             account.orders_today = 0
             account.realized_pnl_today = Decimal("0.00")
+            account.day_opening_equity = None
         if account.kill_switch_enabled:
             reasons.append("Kill switch is enabled")
         age = (current - intent.market_data_timestamp).total_seconds()
@@ -131,6 +140,31 @@ class RiskManager:
             reasons.append("Daily order limit reached")
         if account.realized_pnl_today <= -self.limits.max_daily_loss:
             reasons.append("Daily loss limit reached")
+        if market_prices is not None:
+            normalized_prices: Dict[str, Decimal] = {}
+            for symbol, price in market_prices.items():
+                try:
+                    mark = money(price)
+                except ValueError:
+                    reasons.append(f"Invalid market price for {symbol}")
+                    continue
+                if mark <= 0:
+                    reasons.append(f"Invalid market price for {symbol}")
+                    continue
+                normalized_prices[symbol.strip().upper()] = mark
+            missing_marks = sorted(set(account.positions) - set(normalized_prices))
+            if missing_marks:
+                reasons.append("Missing market prices for held positions: " + ", ".join(missing_marks))
+            else:
+                equity = money(account.cash + sum(
+                    (Decimal(position.quantity) * normalized_prices[symbol] for symbol, position in account.positions.items()),
+                    Decimal("0"),
+                ))
+                if account.day_opening_equity is None:
+                    account.day_opening_equity = equity
+                daily_equity_pnl = money(equity - account.day_opening_equity)
+                if daily_equity_pnl <= -self.limits.max_daily_loss and "Daily loss limit reached" not in reasons:
+                    reasons.append("Daily equity loss limit reached")
         position = account.positions.get(intent.symbol, Position())
         current_position_value = money(position.quantity * intent.reference_price)
         if intent.side == Side.BUY:
@@ -178,6 +212,7 @@ class SQLitePaperLedger:
             "realized_pnl_today": str(account.realized_pnl_today),
             "kill_switch_enabled": account.kill_switch_enabled,
             "trading_date": account.trading_date,
+            "day_opening_equity": str(account.day_opening_equity) if account.day_opening_equity is not None else None,
         }, separators=(",", ":"))
 
     def save_account(self, account: PaperAccount) -> None:
@@ -198,6 +233,7 @@ class SQLitePaperLedger:
             realized_pnl_today=money(data["realized_pnl_today"]),
             kill_switch_enabled=bool(data["kill_switch_enabled"]),
             trading_date=data.get("trading_date", ""),
+            day_opening_equity=money(data["day_opening_equity"]) if data.get("day_opening_equity") is not None else None,
         )
 
     def ensure_trading_day(self, account: PaperAccount, trading_date: str, opening_equity: Decimal | None = None) -> dict:
