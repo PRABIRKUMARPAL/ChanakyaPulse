@@ -7,6 +7,7 @@ from services.paper_trading import (
     RiskManager,
     Side,
     TradeIntent,
+    SQLitePaperLedger,
 )
 
 
@@ -84,3 +85,65 @@ def test_paper_sell_updates_realized_pnl():
     assert broker.account.cash == Decimal("510.00")
     assert broker.account.realized_pnl_today == Decimal("10.00")
     assert "TEST" not in broker.account.positions
+
+
+def test_paper_ledger_restores_account_after_restart(tmp_path):
+    ledger = SQLitePaperLedger(tmp_path / "paper.sqlite3")
+    broker = PaperBroker("500", ledger=ledger)
+    risk = RiskManager(limits())
+    trade = intent(price="100")
+    broker.execute(trade, risk.evaluate(trade, broker.account), client_order_id="buy-001")
+
+    restarted = PaperBroker("500", ledger=SQLitePaperLedger(tmp_path / "paper.sqlite3"))
+    assert restarted.account.cash == Decimal("400.00")
+    assert restarted.account.positions["TEST"].quantity == 1
+    assert restarted.account.positions["TEST"].average_price == Decimal("100.00")
+
+
+def test_paper_ledger_prevents_duplicate_order_execution(tmp_path):
+    ledger = SQLitePaperLedger(tmp_path / "paper.sqlite3")
+    broker = PaperBroker("500", ledger=ledger)
+    risk = RiskManager(limits())
+    trade = intent(price="100")
+    decision = risk.evaluate(trade, broker.account)
+    first = broker.execute(trade, decision, client_order_id="idempotent-1")
+    second = broker.execute(trade, decision, client_order_id="idempotent-1")
+    assert first == second
+    assert broker.account.cash == Decimal("400.00")
+    assert broker.account.positions["TEST"].quantity == 1
+
+
+def test_paper_execution_applies_fee_and_slippage(tmp_path):
+    broker = PaperBroker(
+        "500", ledger=SQLitePaperLedger(tmp_path / "costs.sqlite3"),
+        fee_rate="0.001", slippage_bps="10",
+    )
+    trade = intent(price="100")
+    result = broker.execute(trade, RiskManager(limits()).evaluate(trade, broker.account))
+    assert result["status"] == "filled_paper"
+    assert result["fill_price"] == "100.10"
+    assert result["fees"] == "0.10"
+    assert broker.account.cash == Decimal("399.80")
+    assert broker.account.positions["TEST"].average_price == Decimal("100.20")
+
+
+def test_paper_execution_rejects_cash_shortfall_after_costs(tmp_path):
+    broker = PaperBroker(
+        "100", ledger=SQLitePaperLedger(tmp_path / "shortfall.sqlite3"),
+        fee_rate="0.01", slippage_bps="10",
+    )
+    trade = intent(price="100")
+    # An approved decision must not bypass execution-time cost-aware cash checks.
+    result = broker.execute(trade, type("Decision", (), {"approved": True, "reasons": []})())
+    assert result["status"] == "rejected"
+    assert broker.account.cash == Decimal("100.00")
+
+
+def test_risk_limits_reject_caps_above_initial_capital():
+    import pytest
+    with pytest.raises(ValueError):
+        RiskLimits(
+            initial_capital=Decimal("500"), max_order_value=Decimal("600"),
+            max_position_value=Decimal("300"), max_daily_loss=Decimal("25"),
+            max_orders_per_day=3,
+        )
