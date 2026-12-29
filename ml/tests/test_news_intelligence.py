@@ -71,3 +71,13 @@ def test_invalid_symbol_rejected():
         assert False, "Expected ValueError"
     except ValueError:
         pass
+
+
+def test_news_event_attention_levels_are_triage_not_trade_signals():
+    high = NewsIntelligence._classify_event("Company announces merger acquisition")
+    medium = NewsIntelligence._classify_event("Company appoints new CEO")
+    low = NewsIntelligence._classify_event("Market closes flat today")
+    assert high["attention_level"] == "high"
+    assert medium["attention_level"] == "medium"
+    assert low["attention_level"] == "low"
+    assert "triage_only" in high["impact_assessment"]
