@@ -2,7 +2,8 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 from typing import Dict, List, Any
-import asynciofrom datetime import datetime
+import asyncio
+from datetime import datetime
 import time
 import logging
 
