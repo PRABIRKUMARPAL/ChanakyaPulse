@@ -82,3 +82,31 @@ def test_sector_strength_uses_common_dates_for_relative_performance():
     assert result["available"] is True
     assert result["sectors"][0]["sector"] == "IT"
     assert result["sectors"][0]["relative_strength_60d"] > 0
+
+
+def test_sector_strength_classifies_breadth_as_broad_strength():
+    result = analyze_sector_strength(
+        {f"SECTOR_{i}": _history(0.004) for i in range(4)},
+        _history(0.001),
+    )
+    assert result["breadth"]["state"] == "broad_strength"
+    assert result["breadth"]["strong_sector_fraction"] == 1.0
+    assert result["breadth"]["weak_sector_fraction"] == 0.0
+
+
+def test_sector_strength_classifies_breadth_as_broad_weakness():
+    result = analyze_sector_strength(
+        {f"SECTOR_{i}": _history(-0.002) for i in range(4)},
+        _history(0.001),
+    )
+    assert result["breadth"]["state"] == "broad_weakness"
+    assert result["breadth"]["weak_sector_fraction"] == 1.0
+
+
+def test_sector_strength_marks_divergent_breadth_as_mixed():
+    result = analyze_sector_strength(
+        {"UP": _history(0.004), "DOWN": _history(-0.002)},
+        _history(0.001),
+    )
+    assert result["breadth"]["state"] == "mixed"
+    assert result["breadth"]["interpretation"] == "descriptive_sector_participation_not_a_trade_signal"
