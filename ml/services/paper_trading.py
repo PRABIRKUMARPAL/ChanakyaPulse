@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -196,6 +197,26 @@ class SQLitePaperLedger:
             )
             return cursor.rowcount == 1
 
+    def commit_execution(self, client_order_id: str | None, record: dict, account: PaperAccount) -> bool:
+        """Atomically persist an order journal row and resulting account snapshot."""
+        payload = self._account_payload(account)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if client_order_id:
+                cursor = db.execute(
+                    "INSERT OR IGNORE INTO orders(client_order_id,payload,created_at) VALUES(?,?,?)",
+                    (client_order_id, json.dumps(record, separators=(",", ":")), datetime.now(timezone.utc).isoformat()),
+                )
+                if cursor.rowcount != 1:
+                    db.rollback()
+                    return False
+            db.execute(
+                "INSERT INTO account_state(id,payload) VALUES(1,?) "
+                "ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", (payload,)
+            )
+            db.commit()
+            return True
+
 
 class PaperBroker:
     """Paper-only broker with optional durable ledger and configurable costs."""
@@ -213,8 +234,13 @@ class PaperBroker:
         if self.account.cash < 0 or (restored is None and self.account.cash <= 0):
             raise ValueError("initial_capital must be positive")
         self.order_log: List[dict] = []
+        self._execution_lock = threading.RLock()
 
     def execute(self, intent: TradeIntent, decision: RiskDecision, client_order_id: str | None = None) -> dict:
+        with self._execution_lock:
+            return self._execute_locked(intent, decision, client_order_id)
+
+    def _execute_locked(self, intent: TradeIntent, decision: RiskDecision, client_order_id: str | None = None) -> dict:
         if client_order_id and self.ledger:
             existing = self.ledger.get_order(client_order_id)
             if existing is not None:
@@ -268,7 +294,7 @@ class PaperBroker:
         }
         self.order_log.append(record)
         if self.ledger:
-            self.ledger.save_account(self.account)
-            if client_order_id:
-                self.ledger.record_order(client_order_id, record)
+            if not self.ledger.commit_execution(client_order_id, record, self.account):
+                existing = self.ledger.get_order(client_order_id) if client_order_id else None
+                return existing or {"status": "rejected", "reasons": ["Duplicate order id"]}
         return record
