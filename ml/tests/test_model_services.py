@@ -95,3 +95,28 @@ def test_stooq_fallback_when_yahoo_returns_empty():
 def test_nse_symbol_does_not_guess_stooq_mapping():
     with pytest.raises(ValueError, match="not configured for NSE"):
         StockPredictor._stooq_symbol("RELIANCE.NS")
+
+
+def test_nse_stock_history_normalizes_date1_and_close_price():
+    raw = pd.DataFrame({
+        "DATE1": ["29-Dec-2026", "28-Dec-2026"],
+        "CLOSE_PRICE": ["1450.50", "1442.25"],
+        "OPEN_PRICE": ["1440.00", "1435.00"],
+        "TTL_TRD_QNTY": ["1000", "1200"],
+    })
+    result = StockPredictor._normalize_nse_frame(raw, "RELIANCE.NS")
+
+    assert list(result["Close"]) == [1442.25, 1450.50]
+    assert result.attrs["data_source"] == "nse_jugaad_data"
+    assert result.index.is_monotonic_increasing
+
+
+def test_nse_index_history_normalizes_historical_date_and_index_close():
+    raw = pd.DataFrame({
+        "HistoricalDate": ["29-Dec-2026", "28-Dec-2026"],
+        "Index Close": ["26000.00", "25900.00"],
+    })
+    result = StockPredictor._normalize_nse_frame(raw, "^NSEI")
+
+    assert list(result["Close"]) == [25900.00, 26000.00]
+    assert result.attrs["data_source"] == "nse_jugaad_data"
