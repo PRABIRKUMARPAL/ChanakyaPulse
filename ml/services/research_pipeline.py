@@ -41,12 +41,23 @@ class ResearchPipeline:
         ema20 = close.ewm(span=20, adjust=False).mean()
         ema50 = close.ewm(span=50, adjust=False).mean()
         delta = close.diff()
-        gains = delta.clip(lower=0).rolling(14).mean()
-        losses = -delta.clip(upper=0).rolling(14).mean()
-        rs = gains / losses.replace(0, np.nan)
-        rsi = (100 - (100 / (1 + rs))).iloc[-1]
-        if pd.isna(rsi):
+        # Wilder's RSI uses recursively smoothed average gains/losses.
+        period = 14
+        gains = delta.clip(lower=0)
+        losses = -delta.clip(upper=0)
+        avg_gain = gains.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+        avg_loss = losses.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+        latest_gain = float(avg_gain.iloc[-1])
+        latest_loss = float(avg_loss.iloc[-1])
+        if latest_loss == 0 and latest_gain == 0:
             rsi = 50.0
+        elif latest_loss == 0:
+            rsi = 100.0
+        elif latest_gain == 0:
+            rsi = 0.0
+        else:
+            rs = latest_gain / latest_loss
+            rsi = 100.0 - (100.0 / (1.0 + rs))
         annual_vol = float(returns.tail(60).std(ddof=1) * np.sqrt(252))
         peak = close.cummax()
         drawdown = float((close / peak - 1).iloc[-1])
