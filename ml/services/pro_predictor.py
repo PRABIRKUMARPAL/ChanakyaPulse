@@ -1,7 +1,7 @@
 import asyncio
 import io
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict
 
 import numpy as np
@@ -17,26 +17,84 @@ STOOQ_DAILY_URL = "https://stooq.com/q/d/l/"
 class StockPredictor:
     """Historical-return baseline and Monte Carlo risk simulator.
 
+    NSE-listed equities and NIFTY 50 use jugaad-data first, then Yahoo Finance.
+    Stooq remains a fallback only for symbols with known Stooq coverage.
     Outputs are statistical scenarios, not guaranteed price predictions.
-    Yahoo Finance is the primary source; Stooq is a secondary fallback for
-    symbols with Stooq coverage (for example, US tickers such as AAPL).
     """
 
     def __init__(self, mlflow_client):
         self.mlflow_client = mlflow_client
 
     @staticmethod
+    def _period_years(period: str) -> int:
+        return {"1y": 1, "2y": 2, "5y": 5}.get(period, 2)
+
+    @staticmethod
+    def _normalize_nse_frame(raw: Any, symbol: str) -> pd.DataFrame:
+        frame = raw.copy() if isinstance(raw, pd.DataFrame) else pd.DataFrame(raw)
+        if frame.empty:
+            return pd.DataFrame()
+
+        # NSE history endpoints have used slightly different column labels.
+        normalized = {str(column).strip().lower().replace("_", " "): column for column in frame.columns}
+        date_column = next(
+            (normalized[key] for key in ("date", "timestamp", "historicaldate", "historical date") if key in normalized),
+            None,
+        )
+        close_column = next(
+            (normalized[key] for key in ("close", "close price", "closing price", "index close") if key in normalized),
+            None,
+        )
+        if date_column is None or close_column is None:
+            raise ValueError(f"NSE returned an unexpected historical-data format for {symbol}")
+
+        result = pd.DataFrame(index=pd.to_datetime(frame[date_column], errors="coerce"))
+        result.index.name = "Date"
+        result["Close"] = pd.to_numeric(frame[close_column].to_numpy(), errors="coerce")
+        for target, aliases in {
+            "Open": ("open", "open price"),
+            "High": ("high", "high price"),
+            "Low": ("low", "low price"),
+            "Volume": ("volume", "total traded quantity", "shares traded"),
+        }.items():
+            source = next((normalized[key] for key in aliases if key in normalized), None)
+            if source is not None:
+                result[target] = pd.to_numeric(frame[source].to_numpy(), errors="coerce")
+
+        result = result[~result.index.isna()].dropna(subset=["Close"])
+        result = result[result["Close"] > 0].sort_index()
+        result.attrs["data_source"] = "nse_jugaad_data"
+        return result
+
+    @staticmethod
+    def _download_nse_history(symbol: str, period: str) -> pd.DataFrame:
+        """Fetch daily history from NSE through the maintained jugaad-data client."""
+        from jugaad_data.nse import index_raw, stock_df
+
+        end_date = date.today()
+        start_date = end_date - timedelta(days=365 * StockPredictor._period_years(period) + 10)
+
+        if symbol == "^NSEI":
+            raw = index_raw("NIFTY 50", start_date, end_date)
+        elif symbol.endswith(".NS"):
+            raw = stock_df(
+                symbol=symbol[:-3],
+                from_date=start_date,
+                to_date=end_date,
+                series="EQ",
+            )
+        else:
+            return pd.DataFrame()
+
+        return StockPredictor._normalize_nse_frame(raw, symbol)
+
+    @staticmethod
     def _stooq_symbol(symbol: str) -> str:
         normalized = symbol.strip().lower()
-        # Stooq uses the .us suffix for US-listed symbols. Do not guess
-        # mappings for other exchanges; unsupported symbols fail explicitly.
+        if normalized in {"^nsei", "^nsebank"} or normalized.endswith(".ns"):
+            raise ValueError(f"Stooq fallback is not configured for NSE symbol {symbol}")
         if "." not in normalized:
             return f"{normalized}.us"
-        if normalized.endswith(".ns"):
-            raise ValueError(
-                "Stooq fallback is not configured for NSE symbols; "
-                "Yahoo Finance data is currently unavailable."
-            )
         return normalized
 
     @staticmethod
@@ -69,51 +127,48 @@ class StockPredictor:
             raise ValueError("A valid stock symbol is required")
 
         loop = asyncio.get_running_loop()
-        try:
-            stock = await loop.run_in_executor(None, yf.Ticker, normalized)
-            history = await loop.run_in_executor(
-                None, lambda: stock.history(period=period, auto_adjust=False)
-            )
-            if history is not None and not history.empty and "Close" in history:
-                history.attrs["data_source"] = "yahoo_finance"
-                return history
-            logger.warning("Yahoo Finance returned no history for %s; trying Stooq", normalized)
-        except Exception as exc:
-            logger.warning(
-                "Yahoo Finance history failed for %s (%s); trying Stooq",
-                normalized,
-                type(exc).__name__,
-            )
+        errors = []
 
-        try:
-            history = await loop.run_in_executor(
-                None, self._download_stooq_history, normalized
-            )
-        except Exception as exc:
-            logger.exception("Stooq fallback failed for %s", normalized)
-            raise ValueError(
-                f"Historical data unavailable for {normalized}: "
-                f"Yahoo Finance returned no usable data and Stooq fallback failed "
-                f"({type(exc).__name__})."
-            ) from exc
+        # Indian equities and their benchmark use NSE first; other markets use Yahoo first.
+        providers = (
+            ("nse", self._download_nse_history),
+            ("yahoo", None),
+            ("stooq", self._download_stooq_history),
+        ) if normalized.endswith(".NS") or normalized.startswith("^NSE") else (
+            ("yahoo", None),
+            ("stooq", self._download_stooq_history),
+        )
 
-        if history is None or history.empty or "Close" not in history:
-            raise ValueError(
-                f"No historical price data found for {normalized} from Yahoo Finance "
-                "or the configured Stooq fallback."
-            )
+        for provider, downloader in providers:
+            try:
+                if provider == "yahoo":
+                    ticker = await loop.run_in_executor(None, yf.Ticker, normalized)
+                    history = await loop.run_in_executor(
+                        None, lambda: ticker.history(period=period, auto_adjust=False)
+                    )
+                    source = "yahoo_finance"
+                else:
+                    history = await loop.run_in_executor(None, downloader, normalized, period) if provider == "nse" else await loop.run_in_executor(None, downloader, normalized)
+                    source = "nse_jugaad_data" if provider == "nse" else "stooq"
 
-        # Keep the requested lookback window when Stooq returns its full history.
-        years = 5 if period == "5y" else 2
-        cutoff = pd.Timestamp.now(tz=None).normalize() - pd.DateOffset(years=years)
-        history = history.loc[history.index >= cutoff]
-        if history.empty:
-            raise ValueError(
-                f"Stooq returned no usable prices within the requested {period} "
-                f"lookback for {normalized}."
-            )
-        history.attrs["data_source"] = "stooq"
-        return history
+                if history is not None and not history.empty and "Close" in history:
+                    history = history.copy()
+                    if provider == "stooq":
+                        years = self._period_years(period)
+                        cutoff = pd.Timestamp.now(tz=None).normalize() - pd.DateOffset(years=years)
+                        history = history.loc[history.index >= cutoff]
+                    if not history.empty:
+                        history.attrs["data_source"] = source
+                        return history
+                errors.append(f"{provider}: no usable rows")
+                logger.warning("%s returned no usable history for %s", provider, normalized)
+            except Exception as exc:
+                errors.append(f"{provider}: {type(exc).__name__}: {exc}")
+                logger.warning("%s history failed for %s: %s", provider, normalized, exc)
+
+        raise ValueError(
+            f"Historical market data unavailable for {normalized}. " + " | ".join(errors)
+        )
 
     @staticmethod
     def _valid_closes(closes: np.ndarray) -> np.ndarray:
