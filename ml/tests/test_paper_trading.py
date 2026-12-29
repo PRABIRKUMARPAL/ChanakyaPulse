@@ -179,3 +179,31 @@ def test_paper_ledger_persists_kill_switch_state(tmp_path):
     ledger.save_account(broker.account)
     restored = PaperBroker("500", ledger=SQLitePaperLedger(tmp_path / "kill-switch.sqlite3"))
     assert restored.account.kill_switch_enabled is True
+
+
+def test_durable_execution_without_client_id_still_writes_order_journal(tmp_path):
+    ledger = SQLitePaperLedger(tmp_path / "automatic-id.sqlite3")
+    broker = PaperBroker("500", ledger=ledger)
+    trade = intent(price="100")
+    result = broker.execute(trade, RiskManager(limits()).evaluate(trade, broker.account))
+    assert result["status"] == "filled_paper"
+    with ledger._connect() as db:
+        rows = db.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
+        snapshot = db.execute("SELECT payload FROM account_state WHERE id=1").fetchone()
+    assert rows == 1
+    assert snapshot is not None
+    assert broker.account.cash == Decimal("400.00")
+
+
+def test_atomic_ledger_does_not_overwrite_account_for_duplicate_id(tmp_path):
+    ledger = SQLitePaperLedger(tmp_path / "atomic.sqlite3")
+    broker = PaperBroker("500", ledger=ledger)
+    trade = intent(price="100")
+    decision = RiskManager(limits()).evaluate(trade, broker.account)
+    first = broker.execute(trade, decision, client_order_id="same-id")
+    before = ledger.load_account()
+    assert ledger.commit_execution("same-id", {"status": "filled_paper", "symbol": "OTHER"}, PaperAccount(Decimal("1"))) is False
+    after = ledger.load_account()
+    assert first["status"] == "filled_paper"
+    assert after.cash == before.cash
+    assert after.positions == before.positions
