@@ -27,7 +27,7 @@ STATEMENT_FIELDS = {
 
 def _serialize(value: Any) -> Any:
     if isinstance(value, (pd.Timestamp, datetime, date)):
-        return value.isoformat()
+        return None if pd.isna(value) else value.isoformat()
     if isinstance(value, np.generic):
         return value.item()
     if isinstance(value, (list, tuple, np.ndarray)):
@@ -127,9 +127,13 @@ class ResearchEvidenceProvider:
                     continue
                 for period_end, raw_value in frame.loc[row_label].items():
                     try:
+                        if pd.isna(period_end):
+                            continue
                         value = float(raw_value)
                         period = pd.Timestamp(period_end)
                     except (TypeError, ValueError):
+                        continue
+                    if pd.isna(period):
                         continue
                     if np.isfinite(value):
                         periods_by_end.setdefault(period.date().isoformat(), {
@@ -184,7 +188,10 @@ class ResearchEvidenceProvider:
             dates = ticker.earnings_dates
             if isinstance(dates, pd.DataFrame):
                 for period_end, row in dates.head(8).iterrows():
-                    result = {"date": _serialize(pd.Timestamp(period_end))}
+                    event_date = pd.Timestamp(period_end)
+                    if pd.isna(event_date):
+                        continue
+                    result = {"date": _serialize(event_date)}
                     for key, value in row.items():
                         if pd.notna(value):
                             result[str(key)] = _serialize(value)

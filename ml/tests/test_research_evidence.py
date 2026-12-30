@@ -38,15 +38,15 @@ class EmptyTicker:
     balance_sheet = pd.DataFrame()
     quarterly_cashflow = pd.DataFrame()
     cashflow = pd.DataFrame()
-    calendar = {"Earnings Date": [None]}
-    earnings_dates = pd.DataFrame()
+    calendar = {"Earnings Date": [pd.NaT]}
+    earnings_dates = pd.DataFrame({"EPS Estimate": [np.nan]}, index=[pd.NaT])
 
 
 class QuarterlyWithAnnualFallbackTicker:
     quarterly_income_stmt = pd.DataFrame(
-        [[1200, 1000]],
+        [[1200, 1000, 500]],
         index=["Total Revenue"],
-        columns=[pd.Timestamp("2026-09-30"), pd.Timestamp("2026-06-30")],
+        columns=[pd.Timestamp("2026-09-30"), pd.Timestamp("2026-06-30"), pd.NaT],
     )
     income_stmt = pd.DataFrame(
         [[900, 700], [90, 70]],
