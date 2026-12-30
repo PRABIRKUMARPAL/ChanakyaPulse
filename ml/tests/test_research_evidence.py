@@ -42,6 +42,25 @@ class EmptyTicker:
     earnings_dates = pd.DataFrame()
 
 
+class QuarterlyWithAnnualFallbackTicker:
+    quarterly_income_stmt = pd.DataFrame(
+        [[1200, 1000]],
+        index=["Total Revenue"],
+        columns=[pd.Timestamp("2026-09-30"), pd.Timestamp("2026-06-30")],
+    )
+    income_stmt = pd.DataFrame(
+        [[900, 700], [90, 70]],
+        index=["Total Revenue", "Net Income"],
+        columns=[pd.Timestamp("2026-09-30"), pd.Timestamp("2025-12-31")],
+    )
+    quarterly_balance_sheet = pd.DataFrame()
+    balance_sheet = pd.DataFrame()
+    quarterly_cashflow = pd.DataFrame()
+    cashflow = pd.DataFrame()
+    calendar = None
+    earnings_dates = pd.DataFrame()
+
+
 class FailingTicker:
     @property
     def quarterly_income_stmt(self):
@@ -77,6 +96,32 @@ def test_provider_returns_structured_fundamental_and_earnings_provenance(monkeyp
     assert result["fundamentals"]["retrieved_at"]
     assert result["earnings"]["status"] == "available"
     assert result["earnings"]["reported_results"][0]["Reported EPS"] == 2.6
+
+
+def test_provider_falls_back_to_annual_fields_and_prefers_quarterly_periods(monkeypatch):
+    monkeypatch.setattr(
+        "services.research_evidence.yf.Ticker",
+        lambda symbol: QuarterlyWithAnnualFallbackTicker(),
+    )
+
+    fundamentals = asyncio.run(ResearchEvidenceProvider().fetch("TEST"))["fundamentals"]
+    revenue_periods = fundamentals["fields"]["revenue"]["periods"]
+    net_income_periods = fundamentals["fields"]["net_income"]["periods"]
+
+    assert fundamentals["status"] == "partial"
+    assert [period["period_end"][:10] for period in revenue_periods] == [
+        "2026-09-30", "2026-06-30", "2025-12-31",
+    ]
+    assert revenue_periods[0]["value"] == 1200
+    assert revenue_periods[0]["frequency"] == "quarterly"
+    assert revenue_periods[2]["value"] == 700
+    assert revenue_periods[2]["frequency"] == "annual"
+    assert [period["period_end"][:10] for period in net_income_periods] == [
+        "2026-09-30", "2025-12-31",
+    ]
+    assert net_income_periods[0]["value"] == 90
+    assert net_income_periods[0]["frequency"] == "annual"
+    assert fundamentals["fields"]["total_assets"]["available"] is False
 
 
 def test_provider_preserves_missing_fields_as_unavailable(monkeypatch):

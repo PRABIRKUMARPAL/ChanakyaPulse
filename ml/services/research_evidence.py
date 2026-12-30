@@ -88,15 +88,19 @@ class ResearchEvidenceProvider:
     @classmethod
     def _read_statement(
         cls, ticker: Any, quarterly_name: str, annual_name: str, errors: list[str]
-    ) -> tuple[pd.DataFrame, str]:
-        for attribute, period in ((quarterly_name, "quarterly"), (annual_name, "annual")):
+    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+        statements = []
+        for attribute in (quarterly_name, annual_name):
             try:
                 statement = getattr(ticker, attribute)
-                if isinstance(statement, pd.DataFrame) and not statement.empty:
-                    return statement, period
+                if isinstance(statement, pd.DataFrame):
+                    statements.append(statement)
+                else:
+                    statements.append(pd.DataFrame())
             except Exception as exc:
                 errors.append(f"{attribute}: {type(exc).__name__}: {exc}")
-        return pd.DataFrame(), "quarterly"
+                statements.append(pd.DataFrame())
+        return statements[0], statements[1]
 
     @classmethod
     def _fundamentals(cls, ticker: Any, fetched_at: str) -> dict[str, Any]:
@@ -113,24 +117,27 @@ class ResearchEvidenceProvider:
                 else "cash_flow" if field == "operating_cash_flow"
                 else "balance_sheet"
             )
-            frame, frequency = statements[statement_name]
-            row_label = next(
-                (index for index in frame.index if str(index).strip().casefold() in {x.casefold() for x in labels}),
-                None,
-            )
-            periods = []
-            if row_label is not None:
+            periods_by_end = {}
+            for frame, frequency in zip(statements[statement_name], ("quarterly", "annual")):
+                row_label = next(
+                    (index for index in frame.index if str(index).strip().casefold() in {x.casefold() for x in labels}),
+                    None,
+                )
+                if row_label is None:
+                    continue
                 for period_end, raw_value in frame.loc[row_label].items():
                     try:
                         value = float(raw_value)
+                        period = pd.Timestamp(period_end)
                     except (TypeError, ValueError):
                         continue
                     if np.isfinite(value):
-                        periods.append({
-                            "period_end": _serialize(pd.Timestamp(period_end)),
+                        periods_by_end.setdefault(period.date().isoformat(), {
+                            "period_end": _serialize(period),
                             "value": value,
                             "frequency": frequency,
                         })
+            periods = list(periods_by_end.values())
             periods.sort(key=lambda item: item["period_end"], reverse=True)
             fields[field] = {
                 "available": bool(periods),
