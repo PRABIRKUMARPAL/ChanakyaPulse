@@ -41,11 +41,15 @@ async def _forward(client: httpx.AsyncClient, method: str, path: str, **kwargs):
         return response.json()
     except httpx.HTTPStatusError as exc:
         # Do not expose arbitrary upstream response bodies to API consumers.
-        logger.warning("ML service returned HTTP %s for %s", exc.response.status_code, path)
-        raise HTTPException(
-            status_code=502,
-            detail="ML service rejected the request or returned an upstream error",
-        ) from None
+        status_code = exc.response.status_code
+        if 400 <= status_code < 500:
+            logger.info("ML service rejected request with HTTP %s for %s", status_code, path)
+            raise HTTPException(
+                status_code=status_code,
+                detail="ML service rejected the request",
+            ) from None
+        logger.warning("ML service returned HTTP %s for %s", status_code, path)
+        raise HTTPException(status_code=502, detail="ML service unavailable") from None
     except httpx.HTTPError:
         logger.exception("ML service connection failed for %s", path)
         raise HTTPException(status_code=502, detail="ML service unavailable") from None
