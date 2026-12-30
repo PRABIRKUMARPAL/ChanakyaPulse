@@ -68,7 +68,40 @@ class ContrarianAgent:
 
 class FundamentalAgent:
     def run(self, data: dict[str, Any]) -> dict[str, Any]:
-        return _agent("Fundamental Agent", "unavailable", "Fundamental assessment not produced.", ["Revenue, earnings, balance-sheet and cash-flow statements are not supplied to this agent."])
+        fundamentals = data.get("fundamentals") or {}
+        metrics = fundamentals.get("metrics") or {}
+        if not fundamentals.get("available") or not metrics:
+            reason = fundamentals.get("reason", "No usable fundamental metrics were returned.")
+            return _agent("Fundamental Agent", "unavailable", "Fundamental assessment unavailable.", [str(reason)])
+
+        labels = {
+            "market_cap": "Market capitalization", "trailing_pe": "Trailing P/E",
+            "forward_pe": "Forward P/E", "price_to_book": "Price-to-book",
+            "enterprise_to_ebitda": "EV/EBITDA", "return_on_equity": "Return on equity",
+            "profit_margin": "Profit margin", "operating_margin": "Operating margin",
+            "revenue_growth": "Revenue growth", "earnings_growth": "Earnings growth",
+            "debt_to_equity": "Debt-to-equity", "current_ratio": "Current ratio",
+            "free_cash_flow": "Free cash flow", "dividend_yield": "Dividend yield",
+        }
+        percentage_fields = {"return_on_equity", "profit_margin", "operating_margin", "revenue_growth", "earnings_growth", "dividend_yield"}
+        amount_fields = {"market_cap", "free_cash_flow"}
+        evidence = []
+        for key, value in metrics.items():
+            label = labels.get(key, key.replace("_", " ").title())
+            if key in percentage_fields:
+                evidence.append(f"{label}: {value:.2%}.")
+            elif key in amount_fields:
+                evidence.append(f"{label}: {value:,.0f}.")
+            else:
+                evidence.append(f"{label}: {value:.2f}.")
+        missing = fundamentals.get("missing_metrics") or []
+        if missing:
+            evidence.append("Unavailable fields: " + ", ".join(missing) + ".")
+        status = "completed" if len(metrics) >= 8 else "partial"
+        confidence = "moderate" if len(metrics) >= 8 else "low"
+        conclusion = "Fundamental metrics retrieved; interpret ratios in sector context." if status == "completed" else "Partial fundamental metrics retrieved; coverage is incomplete."
+        evidence.append("Provider: " + str(fundamentals.get("source", "unknown")) + ".")
+        return _agent("Fundamental Agent", status, conclusion, evidence, confidence)
 
 
 class TechnicalAgent:
