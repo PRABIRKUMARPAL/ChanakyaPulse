@@ -5,15 +5,37 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 
-DATABASE_URL = os.environ["DATABASE_URL"]
+pytestmark = pytest.mark.postgres
 
 
 @pytest.fixture(scope="module")
 def migrated_engine():
+    database_url = os.environ.get("DATABASE_URL")
+    if not database_url:
+        pytest.fail(
+            "PostgreSQL integration tests require DATABASE_URL pointing to a "
+            "disposable test database.",
+            pytrace=False,
+        )
+
+    url = make_url(database_url)
+    if not url.drivername.startswith("postgresql"):
+        pytest.fail(
+            "PostgreSQL integration tests require DATABASE_URL to use PostgreSQL.",
+            pytrace=False,
+        )
+    if not url.database or "test" not in url.database.lower():
+        pytest.fail(
+            "PostgreSQL integration tests require a database name containing "
+            "'test'; the tests delete and recreate database rows.",
+            pytrace=False,
+        )
+
     command.upgrade(Config("alembic.ini"), "head")
-    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    engine = create_engine(database_url, pool_pre_ping=True)
     yield engine
     engine.dispose()
 
