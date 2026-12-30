@@ -261,9 +261,6 @@ async def research_stock(symbol: str, request: ResearchRequest):
         raise HTTPException(status_code=502, detail="Stock research pipeline unavailable") from exc
 
 
-if __name__ == "__main__":
-    uvicorn.run("main:app", host="0.0.0.0", port=int(os.getenv("PORT", "8001")), reload=settings.DEBUG)
-
 @app.post("/api/agents/research/{symbol}")
 async def agentic_research_stock(symbol: str, request: ResearchRequest):
     """Run the core research pipeline, then coordinate all 14 specialist agents."""
@@ -276,3 +273,7 @@ async def agentic_research_stock(symbol: str, request: ResearchRequest):
     except Exception as exc:
         logger.exception("Agentic research failed for %s", symbol)
         raise HTTPException(status_code=502, detail="Agentic research unavailable") from exc
+
+
+if __name__ == "__main__":
+    uvicorn.run("main:app", host="0.0.0.0", port=int(os.getenv("PORT", "8001")), reload=settings.DEBUG)
