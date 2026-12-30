@@ -42,6 +42,7 @@ jobs:
       - name: Run backend tests
         env:
           DATABASE_URL: postgresql+psycopg2://postgres:postgres@localhost:5432/chanakya_test
+          CHANAKYAPULSE_TEST_DATABASE_CONFIRMATION: I_UNDERSTAND_THIS_DATABASE_WILL_BE_CLEARED
           SECRET_KEY: ci-only-secret-key-do-not-use-in-production-123456
         run: python -m pytest -q backend/tests
 
@@ -70,7 +71,7 @@ jobs:
           python-version: "3.11"
       - name: Install lightweight ML test dependencies
         run: >-
-          python -m pip install -r ../requirements-test.txt
+          python -m pip install -r requirements-test.txt
           numpy==1.24.3 pandas==2.0.3 yfinance==0.2.18 pydantic-settings
       - name: Run ML regression tests
         working-directory: ml

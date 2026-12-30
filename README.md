@@ -11,13 +11,14 @@ python -m pip install -r backend/requirements.txt -r requirements-test.txt
 python -m pytest -q backend/tests -m "not postgres"
 ```
 
-The PostgreSQL integration tests are marked `postgres` and require `DATABASE_URL`
-to point to a disposable PostgreSQL database whose name contains `test`. They
-run migrations and delete test rows, so never point them at a production or
-shared database:
+The PostgreSQL integration tests are marked `postgres` and run migrations and
+delete database rows. They require the exact local PostgreSQL target
+`chanakya_test` plus an explicit confirmation variable; never point them at a
+production, remote, or shared database:
 
 ```sh
-export DATABASE_URL=postgresql+psycopg2://test_user:test_password@localhost:5432/chanakya_test
+export DATABASE_URL=postgresql+psycopg2://localhost:5432/chanakya_test
+export CHANAKYAPULSE_TEST_DATABASE_CONFIRMATION=I_UNDERSTAND_THIS_DATABASE_WILL_BE_CLEARED
 python -m pytest -q backend/tests -m postgres
 ```
 
