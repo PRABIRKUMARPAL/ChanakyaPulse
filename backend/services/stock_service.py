@@ -50,7 +50,12 @@ class StockService:
                 "last_updated": quote["timestamp"],
             }
         except MarketDataError as error:
-            status_code = 404 if "not found" in str(error).lower() else 503
+            message = str(error).lower()
+            status_code = (
+                404
+                if "not found" in message or "no market data found" in message
+                else 503
+            )
             raise HTTPException(status_code=status_code, detail=str(error)) from error
         except Exception as error:
             raise HTTPException(

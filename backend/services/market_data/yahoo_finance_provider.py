@@ -26,9 +26,14 @@ class YahooFinanceProvider:
 
     @staticmethod
     def _number(value: Any) -> Optional[float]:
-        if value is None or pd.isna(value):
+        if value is None:
             return None
-        number = float(value)
+        try:
+            if pd.isna(value):
+                return None
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
         return number if math.isfinite(number) else None
 
     def get_quote(self, symbol: str) -> dict[str, Any]:
@@ -44,7 +49,7 @@ class YahooFinanceProvider:
             info = {}
 
         current_price = None
-        if not history.empty:
+        if not history.empty and "Close" in history.columns:
             current_price = self._number(history["Close"].iloc[-1])
         if current_price is None:
             current_price = self._number(info.get("currentPrice"))
@@ -95,6 +100,9 @@ class YahooFinanceProvider:
             timeout=self.timeout,
         )
         rows: list[dict[str, Any]] = []
+        required_columns = ("Open", "High", "Low", "Close")
+        if any(column not in history.columns for column in required_columns):
+            return rows
         for date, row in history.iterrows():
             prices = {
                 key: self._number(row[key])
