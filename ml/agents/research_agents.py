@@ -1,7 +1,7 @@
 """Evidence-driven Agentic AI layer for ChanakyaPulse research.
 
 These are specialist analysis agents over the existing research pipeline output.
-They do not independently fetch data or claim unavailable fundamentals/earnings.
+Fundamental and earnings agents summarize only provider-supplied evidence.
 """
 from __future__ import annotations
 
@@ -68,7 +68,39 @@ class ContrarianAgent:
 
 class FundamentalAgent:
     def run(self, data: dict[str, Any]) -> dict[str, Any]:
-        return _agent("Fundamental Agent", "unavailable", "Fundamental assessment not produced.", ["Revenue, earnings, balance-sheet and cash-flow statements are not supplied to this agent."])
+        evidence_data = data.get("fundamental_evidence") or {}
+        fields = evidence_data.get("fields") or {}
+        evidence = []
+        for name, details in fields.items():
+            for period in details.get("periods", []):
+                evidence.append(
+                    f"{name.replace('_', ' ').title()} for {period['period_end']}: "
+                    f"{period['value']:g} (provider-reported units)."
+                )
+        available = bool(evidence_data.get("available") and evidence)
+        status = evidence_data.get("status", "unavailable") if available else "unavailable"
+        if status not in {"available", "partial"}:
+            status = "unavailable"
+        if not evidence:
+            errors = evidence_data.get("errors") or []
+            evidence = [
+                "Fundamental statement data unavailable; no financial values were inferred."
+                + (f" Provider error: {errors[0]}" if errors else "")
+            ]
+        result = _agent(
+            "Fundamental Agent",
+            "completed" if status == "available" else status,
+            "Provider-reported statement data available; no fundamental score is applied."
+            if available else "Fundamental assessment unavailable.",
+            evidence,
+        )
+        result["structured_evidence"] = evidence_data
+        result["provenance"] = {
+            key: evidence_data[key]
+            for key in ("source", "retrieved_at", "errors")
+            if key in evidence_data
+        }
+        return result
 
 
 class TechnicalAgent:
@@ -100,7 +132,38 @@ class MacroAgent:
 
 class EarningsAgent:
     def run(self, data: dict[str, Any]) -> dict[str, Any]:
-        return _agent("Earnings Agent", "unavailable", "Earnings event analysis not produced.", ["No earnings calendar, reported results or transcript was supplied to this agent."])
+        evidence_data = data.get("earnings_evidence") or {}
+        calendar = evidence_data.get("calendar") or {}
+        reported_results = evidence_data.get("reported_results") or []
+        evidence = []
+        if calendar:
+            evidence.append(f"Provider returned earnings calendar fields: {', '.join(calendar)}.")
+        if reported_results:
+            evidence.append(f"Provider returned {len(reported_results)} dated earnings record(s).")
+        available = bool(evidence_data.get("available") and evidence)
+        status = evidence_data.get("status", "unavailable") if available else "unavailable"
+        if status not in {"available", "partial"}:
+            status = "unavailable"
+        if not evidence:
+            errors = evidence_data.get("errors") or []
+            evidence = [
+                "Earnings calendar and reported results unavailable; no event details were inferred."
+                + (f" Provider error: {errors[0]}" if errors else "")
+            ]
+        result = _agent(
+            "Earnings Agent",
+            "completed" if status == "available" else status,
+            "Provider-reported earnings event data available; no transcript interpretation is applied."
+            if available else "Earnings event analysis unavailable.",
+            evidence,
+        )
+        result["structured_evidence"] = evidence_data
+        result["provenance"] = {
+            key: evidence_data[key]
+            for key in ("source", "retrieved_at", "errors")
+            if key in evidence_data
+        }
+        return result
 
 
 class ValuationAgent:
@@ -137,13 +200,13 @@ class QuantAgent:
 class ResearchDirectorAgent:
     def run(self, data: dict[str, Any], agents: list[dict[str, Any]]) -> dict[str, Any]:
         completed = sum(a["status"] == "completed" for a in agents)
-        unavailable = [a["agent"] for a in agents if a["status"] == "unavailable"]
+        incomplete = [a["agent"] for a in agents if a["status"] in {"unavailable", "partial"}]
         direction = data["direction"]["label"]
         regime = data["market_regime"]["label"]
         stance = "mixed / monitor" if direction == "mixed" or (direction == "bullish" and regime == "bear") or (direction == "bearish" and regime == "bull") else direction
         evidence = [f"{completed} specialist agents completed analysis."]
-        if unavailable:
-            evidence.append("Unavailable data domains: " + ", ".join(unavailable) + ".")
+        if incomplete:
+            evidence.append("Unavailable or partial data domains: " + ", ".join(incomplete) + ".")
         evidence.append("This is research context, not an execution instruction or personalised investment recommendation.")
         return _agent("Research Director Agent", "completed", f"Research stance: {stance}.", evidence, data["research_score"]["confidence"])
 
