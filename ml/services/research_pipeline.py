@@ -9,6 +9,7 @@ import yfinance as yf
 
 from services.market_intelligence import classify_market
 from services.market_data_quality import market_history_quality
+from services.research_evidence import ResearchEvidenceProvider
 
 logger = logging.getLogger(__name__)
 
@@ -19,10 +20,11 @@ class ResearchPipeline:
     This is a transparent research heuristic, not a trained buy/sell model.
     """
 
-    def __init__(self, predictor, sentiment_analyzer, mlflow_client):
+    def __init__(self, predictor, sentiment_analyzer, mlflow_client, evidence_provider=None):
         self.predictor = predictor
         self.sentiment = sentiment_analyzer
         self.mlflow = mlflow_client
+        self.evidence_provider = evidence_provider or ResearchEvidenceProvider()
 
     @staticmethod
     def _clean_history(frame: pd.DataFrame, symbol: str) -> pd.DataFrame:
@@ -123,6 +125,18 @@ class ResearchPipeline:
             benchmark_symbol,
         )
         benchmark = self._indicators(benchmark_history)
+        try:
+            research_evidence = await self.evidence_provider.fetch(symbol)
+        except Exception as exc:
+            logger.warning("Fundamental and earnings evidence unavailable for %s: %s", symbol, exc)
+            unavailable = {
+                "status": "unavailable",
+                "available": False,
+                "source": "Yahoo Finance via yfinance",
+                "retrieved_at": datetime.now(timezone.utc).isoformat(),
+                "errors": [f"{type(exc).__name__}: {exc}"],
+            }
+            research_evidence = {"fundamentals": unavailable, "earnings": unavailable}
 
         if metrics["ema20"] > metrics["ema50"] and metrics["return_20d"] > 0:
             direction = "bullish"
@@ -206,12 +220,15 @@ class ResearchPipeline:
             "market_regime": {"benchmark": benchmark_symbol, **market_intelligence, "benchmark_return_60d": benchmark["return_60d"]},
             "direction": {"label": direction, "method": "EMA20/EMA50 trend plus 20-day momentum; rules-based, not trained"},
             "technical_evidence": metrics,
+            "fundamental_evidence": research_evidence["fundamentals"],
+            "earnings_evidence": research_evidence["earnings"],
             "news_sentiment": sentiment_result,
             "portfolio_risk": risk,
             "research_score": {"score": score, "scale": "0-100; higher means more positive evidence, not probability", "confidence": confidence, "components": evidence},
             "limitations": [
                 "Research score is an explainable heuristic, not a buy/sell recommendation.",
                 "News sentiment depends on headlines returned by the market-data provider; missing headlines are not treated as positive.",
+                "Fundamental and earnings evidence is reported only when returned by the provider; unavailable fields are not inferred.",
                 "Portfolio risk uses equal-weight historical returns for the supplied symbols, not account holdings unless supplied.",
                 "Market data can be delayed, incomplete, or revised.",
             ],
